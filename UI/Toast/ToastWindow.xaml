@@ -1,0 +1,114 @@
+<Window x:Class="IPS_Notif.UI.Toast.ToastWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        Focusable="False"
+        Width="350" Height="100"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave"
+        MouseLeftButtonDown="Window_MouseLeftButtonDown">
+
+    <Window.Resources>
+        <Storyboard x:Key="FadeIn">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             From="0" To="1" Duration="0:0:0.3"/>
+        </Storyboard>
+        <Storyboard x:Key="FadeOut">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity"
+                             From="1" To="0" Duration="0:0:0.3"/>
+        </Storyboard>
+    </Window.Resources>
+
+    <Border x:Name="MainBorder"
+            CornerRadius="8"
+            Background="#2D2D30"
+            BorderBrush="#007ACC"
+            BorderThickness="1"
+            Margin="5">
+        <Border.Effect>
+            <DropShadowEffect Color="Black" Opacity="0.5" BlurRadius="10" ShadowDepth="3"/>
+        </Border.Effect>
+
+        <Grid Margin="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Тема -->
+            <TextBlock x:Name="SubjectText"
+                       Grid.Row="0" Grid.Column="0"
+                       Text="{Binding Subject}"
+                       FontWeight="Bold"
+                       FontSize="13"
+                       Foreground="White"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding Subject}"/>
+
+            <!-- Кнопка закрытия -->
+            <Button x:Name="CloseButton"
+                    Grid.Row="0" Grid.Column="1"
+                    Content="x"
+                    Width="20" Height="20"
+                    Background="Transparent"
+                    Foreground="#888888"
+                    BorderThickness="0"
+                    FontSize="14"
+                    Cursor="Hand"
+                    Click="CloseButton_Click"
+                    ToolTip="Закрыть">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+
+            <!-- Превью текста -->
+            <TextBlock x:Name="PreviewText"
+                       Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                       Text="{Binding Preview}"
+                       Foreground="#CCCCCC"
+                       FontSize="12"
+                       TextTrimming="CharacterEllipsis"
+                       TextWrapping="Wrap"
+                       MaxHeight="40"
+                       Margin="0,4,0,0"/>
+
+            <!-- Нижняя строка: отправитель и время -->
+            <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                        Orientation="Horizontal"
+                        Margin="0,6,0,0">
+                <TextBlock Text="{Binding SenderName}"
+                           Foreground="#888888"
+                           FontSize="11"/>
+                <TextBlock Text=" - "
+                           Foreground="#888888"
+                           FontSize="11"/>
+                <TextBlock Text="{Binding DateDisplay}"
+                           Foreground="#888888"
+                           FontSize="11"/>
+
+                <!-- Индикатор высокого приоритета -->
+                <TextBlock Text=" !"
+                           Foreground="#FF6B6B"
+                           FontWeight="Bold"
+                           FontSize="11"
+                           Visibility="{Binding IsHighPriority, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
