@@ -1,9 +1,12 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using Intermech.Docking;
+using Intermech.Bars;
 using Intermech.Interfaces.Plugins;
+using Intermech.Navigator;
+using Intermech.Navigator.Interfaces;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 using IPS_Notif.Services;
@@ -48,7 +51,10 @@ namespace IPS_Notif
                 // Инициализация сервисов
                 ServiceProviderManager.Initialize(serviceProvider);
 
-                // Регистрация callback для панели
+                // Регистрация в меню
+                RegisterMenuItem();
+
+                // Регистрация callback для восстановления панели
                 RegisterContentCallback();
 
                 // Настройка ToastManager
@@ -58,7 +64,6 @@ namespace IPS_Notif
                 StartNotificationListener();
 
                 DebugLogger.Log("[IpsNotifModule] Модуль загружен успешно");
-                DebugLogger.Log("[IpsNotifModule] Панель доступна через IContentProvider");
             }
             catch (Exception ex)
             {
@@ -93,7 +98,61 @@ namespace IPS_Notif
         }
 
         /// <summary>
-        /// Регистрация ContentCallback для панели
+        /// Регистрация пункта меню
+        /// </summary>
+        private void RegisterMenuItem()
+        {
+            try
+            {
+                // Пробуем получить BarManager из IPS
+                var barManager = _serviceProvider.GetService(typeof(BarManager)) as BarManager;
+                if (barManager == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] BarManager не найден, меню не будет зарегистрировано");
+                    return;
+                }
+
+                // Ищем меню "Модули"
+                BarSubItem modulesMenu = null;
+                foreach (var item in barManager.Items)
+                {
+                    if (item is BarSubItem subItem)
+                    {
+                        var content = subItem.Content?.ToString();
+                        if (content == "Модули" || content == "Modules")
+                        {
+                            modulesMenu = subItem;
+                            break;
+                        }
+                    }
+                }
+
+                if (modulesMenu == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Меню 'Модули' не найдено");
+                    return;
+                }
+
+                // Создаем пункт меню
+                var menuItem = new BarButtonItem
+                {
+                    Content = MENU_ITEM_NAME,
+                    Description = "Панель уведомлений IPS PLM"
+                };
+                menuItem.ItemClick += ShowNotificationPanel_Click;
+
+                modulesMenu.Items.Add(menuItem);
+
+                DebugLogger.Log("[IpsNotifModule] Пункт меню зарегистрирован");
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка регистрации меню", ex);
+            }
+        }
+
+        /// <summary>
+        /// Регистрация ContentCallback для восстановления панели
         /// </summary>
         private void RegisterContentCallback()
         {
@@ -204,6 +263,8 @@ namespace IPS_Notif
             try
             {
                 DebugLogger.Log($"[IpsNotifModule] Клик по Toast: {notification.Subject}");
+
+                // Открываем панель уведомлений
                 ShowNotificationPanel();
             }
             catch (Exception ex)
@@ -213,9 +274,17 @@ namespace IPS_Notif
         }
 
         /// <summary>
+        /// Обработчик клика по пункту меню
+        /// </summary>
+        private void ShowNotificationPanel_Click(object sender, EventArgs e)
+        {
+            ShowNotificationPanel();
+        }
+
+        /// <summary>
         /// Показать панель уведомлений
         /// </summary>
-        public void ShowNotificationPanel()
+        private void ShowNotificationPanel()
         {
             try
             {
@@ -242,13 +311,19 @@ namespace IPS_Notif
             try
             {
                 _notificationPanel = new NotificationPanel();
+
+                // Подписка на открытие объекта
+                _notificationPanel.OnOpenObject += OpenObjectInIps;
+
                 DebugLogger.Log("[IpsNotifModule] Панель уведомлений создана");
+
                 return _notificationPanel;
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка создания панели", ex);
 
+                // Возвращаем заглушку
                 return new TextBlock
                 {
                     Text = "Ошибка загрузки панели уведомлений",
@@ -256,6 +331,35 @@ namespace IPS_Notif
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+            }
+        }
+
+        /// <summary>
+        /// Открыть объект в IPS PLM
+        /// </summary>
+        private void OpenObjectInIps(long objectId)
+        {
+            try
+            {
+                DebugLogger.Log($"[IpsNotifModule] Открытие объекта {objectId} в IPS...");
+
+                // Используем INavigatorService для открытия объекта
+                var navigatorService = _serviceProvider.GetService(typeof(INavigatorService))
+                    as INavigatorService;
+
+                if (navigatorService != null)
+                {
+                    navigatorService.SelectObject(objectId);
+                    DebugLogger.Log($"[IpsNotifModule] Объект {objectId} выбран");
+                }
+                else
+                {
+                    DebugLogger.Log("[IpsNotifModule] INavigatorService не найден");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError($"[IpsNotifModule] Ошибка открытия объекта {objectId}", ex);
             }
         }
     }

@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using Intermech.Interfaces;
 using Intermech.Interfaces.Client;
+using IPS_Notif.Constants;
 using IPS_Notif.Data;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
@@ -10,12 +11,13 @@ namespace IPS_Notif.Services
 {
     /// <summary>
     /// Слушатель уведомлений IPS PLM
-    /// Упрощённая версия - подписка на INotificationService
+    /// Подписывается на INotificationService и обрабатывает события создания объектов
     /// </summary>
     public class NotificationListener
     {
         private INotificationService _notificationService;
         private NotificationRepository _repository;
+        private long? _mailTypeId;
         private bool _isStarted;
 
         /// <summary>
@@ -50,7 +52,12 @@ namespace IPS_Notif.Services
                     return;
                 }
 
+                // Инициализируем ID типа почты
+                _mailTypeId = _repository.GetMailTypeId();
+                DebugLogger.Log($"[NotificationListener] Mail type ID: {_mailTypeId}");
+
                 // Подписываемся на событие создания объектов
+                // NotificationEventNames.ObjectsCreated = "ObjectsCreated"
                 _notificationService.Subscribe(
                     NotificationEventNames.ObjectsCreated,
                     OnObjectsCreated);
@@ -94,44 +101,82 @@ namespace IPS_Notif.Services
         {
             try
             {
-                DebugLogger.Log($"[NotificationListener] ObjectsCreated event: {args.EventName}, ItemsCount: {args.ItemsCount}");
+                DebugLogger.Log($"[NotificationListener] ObjectsCreated: {args.ObjectIds?.Length ?? 0} объектов");
 
-                // NotificationEventArgs не имеет ObjectIds напрямую
-                // Нужно исследовать API подробнее
-                // Пока создаём тестовое уведомление для проверки работы Toast
+                if (args.ObjectIds == null || args.ObjectIds.Length == 0)
+                    return;
 
-                var testNotification = new NotificationItem
+                foreach (var objectId in args.ObjectIds)
                 {
-                    ObjectId = DateTime.Now.Ticks,
-                    Subject = $"Событие: {args.EventName}",
-                    Body = $"Получено событие от IPS PLM. Количество элементов: {args.ItemsCount}",
-                    CreatedDate = DateTime.Now,
-                    SenderName = "IPS PLM"
-                };
-
-                // Вызываем событие в UI-потоке
-                if (Application.Current != null)
-                {
-                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        try
-                        {
-                            OnNewNotification?.Invoke(testNotification);
-                        }
-                        catch (Exception ex)
-                        {
-                            DebugLogger.LogError("[NotificationListener] Ошибка вызова OnNewNotification", ex);
-                        }
-                    }));
-                }
-                else
-                {
-                    OnNewNotification?.Invoke(testNotification);
+                    ProcessCreatedObject(objectId);
                 }
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка обработки ObjectsCreated", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработать созданный объект
+        /// </summary>
+        private void ProcessCreatedObject(long objectId)
+        {
+            try
+            {
+                DebugLogger.Log($"[NotificationListener] Проверяем объект {objectId}");
+
+                using (SessionKeeper keeper = new SessionKeeper())
+                {
+                    IDBObject obj = keeper.Session.GetObject(objectId);
+                    if (obj == null)
+                    {
+                        DebugLogger.Log($"[NotificationListener] Объект {objectId} не найден");
+                        return;
+                    }
+
+                    // Проверяем тип объекта
+                    if (_mailTypeId.HasValue && obj.ObjectType != _mailTypeId.Value)
+                    {
+                        DebugLogger.Log($"[NotificationListener] Объект {objectId} не является почтой (type={obj.ObjectType}, mail={_mailTypeId})");
+                        return;
+                    }
+
+                    // Проверяем, что это сообщение для текущего пользователя
+                    var notification = _repository.CheckAndCreate(objectId, keeper.Session);
+                    if (notification == null)
+                    {
+                        DebugLogger.Log($"[NotificationListener] Объект {objectId} не для текущего пользователя");
+                        return;
+                    }
+
+                    DebugLogger.Log($"[NotificationListener] Новое уведомление: {notification.Subject}");
+
+                    // Вызываем событие в UI-потоке
+                    if (Application.Current != null)
+                    {
+                        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            try
+                            {
+                                OnNewNotification?.Invoke(notification);
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.LogError("[NotificationListener] Ошибка вызова OnNewNotification", ex);
+                            }
+                        }));
+                    }
+                    else
+                    {
+                        // Если нет Application.Current, вызываем напрямую
+                        OnNewNotification?.Invoke(notification);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError($"[NotificationListener] Ошибка обработки объекта {objectId}", ex);
             }
         }
 

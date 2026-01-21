@@ -63,10 +63,6 @@
       <HintPath>Lib\Client\Intermech.Navigator.dll</HintPath>
       <Private>False</Private>
     </Reference>
-    <Reference Include="Intermech.Docking">
-      <HintPath>Lib\Client\Intermech.Docking.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
     <!-- Intermech Bars (для меню) -->
     <Reference Include="Intermech.Bars">
       <HintPath>Lib\Client\Intermech.Bars.dll</HintPath>
