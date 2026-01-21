@@ -29,6 +29,11 @@ namespace IPS_Notif
         private const string MENU_ITEM_NAME = "Уведомления";
 
         /// <summary>
+        /// Имя модуля (требуется IPackage)
+        /// </summary>
+        public string Name => "IPS-Notif";
+
+        /// <summary>
         /// Загрузка модуля
         /// </summary>
         public void Load(IServiceProvider serviceProvider)
