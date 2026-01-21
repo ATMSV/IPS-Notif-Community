@@ -2,6 +2,30 @@
 
 > Этот файл содержит накопленный опыт работы с IPS PLM и лучшие практики для создания новых модулей расширения.
 
+## Сборка проекта
+
+### Требования
+- Visual Studio 2019/2022 с поддержкой .NET Framework 4.8
+- Или MSBuild из Visual Studio Build Tools
+
+### ВАЖНО: Используйте MSBuild, а не dotnet build!
+```batch
+# Правильно (через Visual Studio или MSBuild):
+msbuild IPS-Notif.csproj /p:Configuration=Release
+
+# Или открыть в Visual Studio и нажать Build
+
+# НЕПРАВИЛЬНО - не поддерживает старый формат csproj с WPF:
+dotnet build  # НЕ РАБОТАЕТ!
+```
+
+**Почему?** Проект использует старый формат .csproj (не SDK-style), который требуется для корректной интеграции с IPS PLM. Команда `dotnet build` не полностью поддерживает такие проекты, особенно с XAML.
+
+### Установка
+1. Скомпилировать проект (Release)
+2. Скопировать `bin\Release\IPS-Notif.dll` в папку Extensions IPS PLM
+3. Перезапустить IPS PLM Client
+
 ## Содержание
 1. [Архитектура проекта](#архитектура-проекта)
 2. [Работа с IPS PLM API](#работа-с-ips-plm-api)
@@ -399,6 +423,56 @@ if (obj.VersionID == 0)  // Только базовая версия
 bool isPreliminary = designation?.EndsWith(" пр")
                   || designation?.EndsWith("пр")
                   ?? false;
+```
+
+### 11. IPackage находится не там, где ожидается
+**Проблема**: Интерфейс IPackage не найден в `Intermech.Extensions.Interfaces`
+**Решение**: Используйте `Intermech.Interfaces.Plugins`:
+```csharp
+using Intermech.Interfaces.Plugins;  // НЕ Intermech.Extensions.Interfaces!
+
+[Guid("ВАААШ-GUID")]
+public class МойМодуль : IPackage
+{
+    public string Name => "МойМодуль";  // Обязательное свойство!
+    public void Load(IServiceProvider sp) { }
+    public void Unload() { }
+}
+```
+
+### 12. IContentProvider находится в Intermech.Docking
+**Проблема**: `IContentProvider` не найден
+**Решение**: Добавьте ссылку на `Intermech.Docking.dll` и используйте:
+```csharp
+using Intermech.Docking;
+
+var contentProvider = serviceProvider.GetService(typeof(IContentProvider)) as IContentProvider;
+contentProvider?.RegisterContentCallback("PanelId", () => new МояПанель());
+contentProvider?.ShowContent("PanelId", "Название панели");
+```
+
+### 13. MetaDataHelper.GetObjectTypeID - неправильная сигнатура
+**Проблема**: Метод принимает один аргумент (Guid), а не два (session, Guid)
+**Решение**:
+```csharp
+// ✅ ПРАВИЛЬНО (версия 7.0.4.1853)
+int typeId = MetaDataHelper.GetObjectTypeID(new Guid(TYPE_GUID));
+
+// ❌ НЕПРАВИЛЬНО
+long typeId = MetaDataHelper.GetObjectTypeID(session, new Guid(TYPE_GUID));
+```
+
+### 14. NotificationEventArgs не имеет ObjectIds
+**Проблема**: `NotificationEventArgs.ObjectIds` не существует
+**Решение**: Используйте доступные свойства:
+```csharp
+private void OnObjectsCreated(object sender, NotificationEventArgs args)
+{
+    // Доступные свойства:
+    string eventName = args.EventName;
+    int itemsCount = args.ItemsCount;
+    // ObjectIds НЕТ в этой версии API!
+}
 ```
 
 ---
