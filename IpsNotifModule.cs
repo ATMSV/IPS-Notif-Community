@@ -189,6 +189,8 @@ namespace IPS_Notif
         {
             try
             {
+                DebugLogger.Log("[IpsNotifModule] ShowTestToast вызван");
+
                 var testNotification = new NotificationItem
                 {
                     ObjectId = 0,
@@ -198,19 +200,28 @@ namespace IPS_Notif
                     SenderName = "IPS-Notif"
                 };
 
-                // Показываем Toast с небольшой задержкой, чтобы UI успел инициализироваться
-                Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                if (Application.Current == null)
                 {
-                    try
+                    DebugLogger.Log("[IpsNotifModule] Application.Current = null, показываем Toast напрямую");
+                    ToastManager.Instance.Show(testNotification);
+                    DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан (напрямую)");
+                }
+                else
+                {
+                    DebugLogger.Log("[IpsNotifModule] Application.Current найден, используем Dispatcher");
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        ToastManager.Instance.Show(testNotification);
-                        DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан");
-                    }
-                    catch (Exception ex)
-                    {
-                        DebugLogger.LogError("[IpsNotifModule] Ошибка показа тестового Toast", ex);
-                    }
-                }), System.Windows.Threading.DispatcherPriority.Loaded);
+                        try
+                        {
+                            ToastManager.Instance.Show(testNotification);
+                            DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан (через Dispatcher)");
+                        }
+                        catch (Exception ex)
+                        {
+                            DebugLogger.LogError("[IpsNotifModule] Ошибка показа тестового Toast в Dispatcher", ex);
+                        }
+                    }), System.Windows.Threading.DispatcherPriority.Loaded);
+                }
             }
             catch (Exception ex)
             {

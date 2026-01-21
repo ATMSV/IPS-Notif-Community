@@ -77,9 +77,11 @@ namespace IPS_Notif.UI.Toast
         /// </summary>
         public void Show(NotificationItem notification)
         {
+            DebugLogger.Log($"[ToastManager] Show вызван: {notification?.Subject ?? "null"}");
+
             if (!_enabled || notification == null)
             {
-                DebugLogger.Log("[ToastManager] Уведомление пропущено (disabled или null)");
+                DebugLogger.Log($"[ToastManager] Уведомление пропущено (enabled={_enabled}, notification={notification != null})");
                 return;
             }
 
@@ -103,6 +105,7 @@ namespace IPS_Notif.UI.Toast
                     }
                 }
 
+                DebugLogger.Log("[ToastManager] Вызываем ShowToast...");
                 ShowToast(notification);
             }
             catch (Exception ex)
@@ -118,9 +121,12 @@ namespace IPS_Notif.UI.Toast
         {
             try
             {
+                DebugLogger.Log($"[ToastManager] ShowToast: Application.Current = {(Application.Current != null ? "есть" : "null")}");
+
                 // Создаем окно в UI-потоке
                 if (Application.Current?.Dispatcher != null)
                 {
+                    DebugLogger.Log("[ToastManager] Используем Dispatcher.Invoke");
                     Application.Current.Dispatcher.Invoke(() =>
                     {
                         CreateAndShowToast(notification);
@@ -128,6 +134,7 @@ namespace IPS_Notif.UI.Toast
                 }
                 else
                 {
+                    DebugLogger.Log("[ToastManager] Создаем Toast напрямую (без Dispatcher)");
                     CreateAndShowToast(notification);
                 }
             }
