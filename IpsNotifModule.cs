@@ -52,7 +52,9 @@ namespace IPS_Notif
                 StartNotificationListener();
 
                 DebugLogger.Log("[IpsNotifModule] Модуль загружен успешно");
-                DebugLogger.Log("[IpsNotifModule] Toast-уведомления будут показываться при создании почтовых сообщений");
+
+                // Тестовый Toast для проверки работы системы уведомлений
+                ShowTestToast();
             }
             catch (Exception ex)
             {
@@ -177,6 +179,42 @@ namespace IPS_Notif
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка обработки клика по Toast", ex);
+            }
+        }
+
+        /// <summary>
+        /// Показать тестовый Toast при загрузке модуля
+        /// </summary>
+        private void ShowTestToast()
+        {
+            try
+            {
+                var testNotification = new NotificationItem
+                {
+                    ObjectId = 0,
+                    Subject = "IPS-Notif загружен",
+                    Body = "Модуль уведомлений успешно загружен. Это тестовое сообщение.",
+                    CreatedDate = DateTime.Now,
+                    SenderName = "IPS-Notif"
+                };
+
+                // Показываем Toast с небольшой задержкой, чтобы UI успел инициализироваться
+                Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        ToastManager.Instance.Show(testNotification);
+                        DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.LogError("[IpsNotifModule] Ошибка показа тестового Toast", ex);
+                    }
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка создания тестового Toast", ex);
             }
         }
     }
