@@ -10,7 +10,9 @@
       "Bash(git push:*)",
       "Bash(done)",
       "Bash(powershell:*)",
-      "Bash(grep:*)"
+      "Bash(grep:*)",
+      "Bash(git revert:*)",
+      "Bash(\"/c/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/MSBuild.exe\" IPS-Notif.csproj -p:Configuration=Release -verbosity:minimal)"
     ]
   }
 }

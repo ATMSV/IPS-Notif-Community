@@ -49,3 +49,6 @@ Lib/
 
 # Logs
 *.log
+
+# Auto Claude data directory
+.auto-claude/

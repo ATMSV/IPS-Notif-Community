@@ -68,6 +68,11 @@
       <HintPath>Lib\Client\Intermech.Bars.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <!-- Intermech Search (для ConditionStructure) -->
+    <Reference Include="Intermech.Search.Interfaces">
+      <HintPath>Lib\Client\Intermech.Search.Interfaces.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
   <ItemGroup>

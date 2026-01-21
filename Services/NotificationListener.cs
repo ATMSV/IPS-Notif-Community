@@ -17,7 +17,7 @@ namespace IPS_Notif.Services
     {
         private INotificationService _notificationService;
         private NotificationRepository _repository;
-        private long? _mailTypeId;
+        private int? _mailTypeId;
         private bool _isStarted;
 
         /// <summary>
@@ -57,7 +57,6 @@ namespace IPS_Notif.Services
                 DebugLogger.Log($"[NotificationListener] Mail type ID: {_mailTypeId}");
 
                 // Подписываемся на событие создания объектов
-                // NotificationEventNames.ObjectsCreated = "ObjectsCreated"
                 _notificationService.Subscribe(
                     NotificationEventNames.ObjectsCreated,
                     OnObjectsCreated);
@@ -101,12 +100,52 @@ namespace IPS_Notif.Services
         {
             try
             {
-                DebugLogger.Log($"[NotificationListener] ObjectsCreated: {args.ObjectIds?.Length ?? 0} объектов");
+                DebugLogger.Log($"[NotificationListener] ObjectsCreated event: {args.EventName}");
 
-                if (args.ObjectIds == null || args.ObjectIds.Length == 0)
+                // Пробуем получить IDs из DBObjectsEventArgs
+                long[] objectIds = null;
+
+                if (args is DBObjectsEventArgs dbArgs)
+                {
+                    // Пробуем получить свойство IDs через рефлексию
+                    var idsProperty = dbArgs.GetType().GetProperty("IDs");
+                    if (idsProperty != null)
+                    {
+                        objectIds = idsProperty.GetValue(dbArgs) as long[];
+                    }
+
+                    // Если не нашли IDs, пробуем ObjectIds
+                    if (objectIds == null)
+                    {
+                        var objIdsProperty = dbArgs.GetType().GetProperty("ObjectIds");
+                        if (objIdsProperty != null)
+                        {
+                            objectIds = objIdsProperty.GetValue(dbArgs) as long[];
+                        }
+                    }
+                }
+
+                if (objectIds == null || objectIds.Length == 0)
+                {
+                    DebugLogger.Log("[NotificationListener] Нет объектов в событии или свойство не найдено");
+
+                    // Создаём тестовое уведомление для проверки Toast
+                    var testNotification = new NotificationItem
+                    {
+                        ObjectId = DateTime.Now.Ticks,
+                        Subject = $"Событие: {args.EventName}",
+                        Body = "Получено событие создания объекта в IPS PLM",
+                        CreatedDate = DateTime.Now,
+                        SenderName = "IPS PLM"
+                    };
+
+                    InvokeOnNewNotification(testNotification);
                     return;
+                }
 
-                foreach (var objectId in args.ObjectIds)
+                DebugLogger.Log($"[NotificationListener] Получено {objectIds.Length} объектов");
+
+                foreach (var objectId in objectIds)
                 {
                     ProcessCreatedObject(objectId);
                 }
@@ -152,31 +191,37 @@ namespace IPS_Notif.Services
 
                     DebugLogger.Log($"[NotificationListener] Новое уведомление: {notification.Subject}");
 
-                    // Вызываем событие в UI-потоке
-                    if (Application.Current != null)
-                    {
-                        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            try
-                            {
-                                OnNewNotification?.Invoke(notification);
-                            }
-                            catch (Exception ex)
-                            {
-                                DebugLogger.LogError("[NotificationListener] Ошибка вызова OnNewNotification", ex);
-                            }
-                        }));
-                    }
-                    else
-                    {
-                        // Если нет Application.Current, вызываем напрямую
-                        OnNewNotification?.Invoke(notification);
-                    }
+                    InvokeOnNewNotification(notification);
                 }
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError($"[NotificationListener] Ошибка обработки объекта {objectId}", ex);
+            }
+        }
+
+        /// <summary>
+        /// Вызвать событие OnNewNotification в UI-потоке
+        /// </summary>
+        private void InvokeOnNewNotification(NotificationItem notification)
+        {
+            if (Application.Current != null)
+            {
+                Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        OnNewNotification?.Invoke(notification);
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.LogError("[NotificationListener] Ошибка вызова OnNewNotification", ex);
+                    }
+                }));
+            }
+            else
+            {
+                OnNewNotification?.Invoke(notification);
             }
         }
 
