@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using Intermech.Bars;
-using Intermech.Extensions.Interfaces;
+using Intermech.Interfaces.Plugins;
 using Intermech.Navigator;
 using Intermech.Navigator.Interfaces;
 using IPS_Notif.Entities;
