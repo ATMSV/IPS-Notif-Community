@@ -80,6 +80,15 @@ namespace IPS_Notif.Services
                     OnObjectsChanged);
                 DebugLogger.Log("[NotificationListener] Подписка на ObjectsChanged выполнена");
 
+                // КЛЮЧЕВЫЕ СОБЫТИЯ ПОЧТЫ (найдены в wfClientPlugin.cs)
+                // "MailRefresh" - генерируется когда IPS проверяет почту по таймеру
+                _notificationService.Subscribe("MailRefresh", OnMailRefresh);
+                DebugLogger.Log("[NotificationListener] Подписка на MailRefresh выполнена");
+
+                // "UnreadCountChanged" - изменение количества непрочитанных
+                _notificationService.Subscribe("UnreadCountChanged", OnUnreadCountChanged);
+                DebugLogger.Log("[NotificationListener] Подписка на UnreadCountChanged выполнена");
+
                 // ОТЛАДКА: Подписываемся на дополнительные события
                 SubscribeToAllEventsForDebug();
 
@@ -170,6 +179,64 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Обработчик события MailRefresh (проверка почты по таймеру)
+        /// </summary>
+        private void OnMailRefresh(object sender, NotificationEventArgs args)
+        {
+            _eventCounter++;
+            try
+            {
+                DebugLogger.Log($"[NotificationListener] *** MAIL REFRESH #{_eventCounter} ***");
+                LogEventArgsDetails(args, "MailRefresh");
+
+                // Показываем Toast что пришла новая почта!
+                var notification = new NotificationItem
+                {
+                    ObjectId = DateTime.Now.Ticks,
+                    Subject = "Новая почта!",
+                    Body = "У вас есть непрочитанные сообщения",
+                    CreatedDate = DateTime.Now,
+                    SenderName = "IPS PLM"
+                };
+
+                InvokeOnNewNotification(notification);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[NotificationListener] Ошибка обработки MailRefresh", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик события UnreadCountChanged (изменение количества непрочитанных)
+        /// </summary>
+        private void OnUnreadCountChanged(object sender, NotificationEventArgs args)
+        {
+            _eventCounter++;
+            try
+            {
+                DebugLogger.Log($"[NotificationListener] *** UNREAD COUNT CHANGED #{_eventCounter} ***");
+                LogEventArgsDetails(args, "UnreadCountChanged");
+
+                // Показываем Toast
+                var notification = new NotificationItem
+                {
+                    ObjectId = DateTime.Now.Ticks,
+                    Subject = "Изменение в почте",
+                    Body = "Количество непрочитанных сообщений изменилось",
+                    CreatedDate = DateTime.Now,
+                    SenderName = "IPS PLM"
+                };
+
+                InvokeOnNewNotification(notification);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[NotificationListener] Ошибка обработки UnreadCountChanged", ex);
+            }
+        }
+
+        /// <summary>
         /// Остановить прослушивание
         /// </summary>
         public void Stop()
@@ -190,6 +257,10 @@ namespace IPS_Notif.Services
                 _notificationService.Unsubscribe(
                     NotificationEventNames.ObjectsChanged,
                     OnObjectsChanged);
+
+                // Отписка от почтовых событий
+                _notificationService.Unsubscribe("MailRefresh", OnMailRefresh);
+                _notificationService.Unsubscribe("UnreadCountChanged", OnUnreadCountChanged);
 
                 _isStarted = false;
                 DebugLogger.Log("[NotificationListener] Отписка от всех событий выполнена");
