@@ -88,20 +88,12 @@
       <DependentUpon>ToastWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="UI\Toast\ToastManager.cs" />
-    <Compile Include="UI\Panel\NotificationPanel.xaml.cs">
-      <DependentUpon>NotificationPanel.xaml</DependentUpon>
-    </Compile>
-    <Compile Include="UI\Panel\NotificationPanelViewModel.cs" />
     <Compile Include="IpsNotifModule.cs" />
     <Compile Include="ServiceProviderManager.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
     <Page Include="UI\Toast\ToastWindow.xaml">
-      <SubType>Designer</SubType>
-      <Generator>MSBuild:Compile</Generator>
-    </Page>
-    <Page Include="UI\Panel\NotificationPanel.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>

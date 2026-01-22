@@ -80,17 +80,10 @@ namespace IPS_Notif.Services
                     OnObjectsChanged);
                 DebugLogger.Log("[NotificationListener] Подписка на ObjectsChanged выполнена");
 
-                // КЛЮЧЕВЫЕ СОБЫТИЯ ПОЧТЫ (найдены в wfClientPlugin.cs)
-                // "MailRefresh" - генерируется когда IPS проверяет почту по таймеру
-                _notificationService.Subscribe("MailRefresh", OnMailRefresh);
-                DebugLogger.Log("[NotificationListener] Подписка на MailRefresh выполнена");
-
-                // "UnreadCountChanged" - изменение количества непрочитанных
+                // КЛЮЧЕВОЕ СОБЫТИЕ: "UnreadCountChanged" - безопасное событие для отслеживания почты
+                // ВАЖНО: НЕ подписываемся на "MailRefresh" - это вызывает конфликт с MailItemsView.MailRefreshEvent!
                 _notificationService.Subscribe("UnreadCountChanged", OnUnreadCountChanged);
                 DebugLogger.Log("[NotificationListener] Подписка на UnreadCountChanged выполнена");
-
-                // ОТЛАДКА: Подписываемся на дополнительные события
-                SubscribeToAllEventsForDebug();
 
                 _isStarted = true;
                 DebugLogger.Log("[NotificationListener] Все подписки выполнены успешно");
@@ -119,91 +112,6 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка получения имен событий", ex);
-            }
-        }
-
-        /// <summary>
-        /// Подписаться на ВСЕ события для отладки (временно)
-        /// </summary>
-        private void SubscribeToAllEventsForDebug()
-        {
-            try
-            {
-                DebugLogger.Log("[NotificationListener] === ПОДПИСКА НА ВСЕ СОБЫТИЯ ДЛЯ ОТЛАДКИ ===");
-
-                var eventNames = new[]
-                {
-                    "EmailAccountChanged",
-                    "ManagedObjectsCreated",
-                    "ManagedRelationsCreated",
-                    "ManagedRelationsInsert",
-                    "ObjectsCheckedIn",
-                    "ObjectsCheckedOut",
-                    "RecentObjectsChanged"
-                };
-
-                foreach (var eventName in eventNames)
-                {
-                    try
-                    {
-                        _notificationService.Subscribe(eventName, OnAnyEvent);
-                        DebugLogger.Log($"  Подписка на {eventName} выполнена");
-                    }
-                    catch (Exception ex)
-                    {
-                        DebugLogger.Log($"  Ошибка подписки на {eventName}: {ex.Message}");
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[NotificationListener] Ошибка подписки на все события", ex);
-            }
-        }
-
-        /// <summary>
-        /// Обработчик любого события (для отладки)
-        /// </summary>
-        private void OnAnyEvent(object sender, NotificationEventArgs args)
-        {
-            _eventCounter++;
-            try
-            {
-                DebugLogger.Log($"[NotificationListener] !!! СОБЫТИЕ #{_eventCounter}: {args.EventName} !!!");
-                LogEventArgsDetails(args, args.EventName);
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError($"[NotificationListener] Ошибка обработки события {args.EventName}", ex);
-            }
-        }
-
-        /// <summary>
-        /// Обработчик события MailRefresh (проверка почты по таймеру)
-        /// </summary>
-        private void OnMailRefresh(object sender, NotificationEventArgs args)
-        {
-            _eventCounter++;
-            try
-            {
-                DebugLogger.Log($"[NotificationListener] *** MAIL REFRESH #{_eventCounter} ***");
-                LogEventArgsDetails(args, "MailRefresh");
-
-                // Показываем Toast что пришла новая почта!
-                var notification = new NotificationItem
-                {
-                    ObjectId = DateTime.Now.Ticks,
-                    Subject = "Новая почта!",
-                    Body = "У вас есть непрочитанные сообщения",
-                    CreatedDate = DateTime.Now,
-                    SenderName = "IPS PLM"
-                };
-
-                InvokeOnNewNotification(notification);
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[NotificationListener] Ошибка обработки MailRefresh", ex);
             }
         }
 
@@ -259,7 +167,6 @@ namespace IPS_Notif.Services
                     OnObjectsChanged);
 
                 // Отписка от почтовых событий
-                _notificationService.Unsubscribe("MailRefresh", OnMailRefresh);
                 _notificationService.Unsubscribe("UnreadCountChanged", OnUnreadCountChanged);
 
                 _isStarted = false;

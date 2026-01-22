@@ -1,13 +1,11 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Controls;
 using Intermech.Interfaces.Client;
 using Intermech.Interfaces.Plugins;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 using IPS_Notif.Services;
-using IPS_Notif.UI.Panel;
 using IPS_Notif.UI.Toast;
 
 namespace IPS_Notif
@@ -20,7 +18,6 @@ namespace IPS_Notif
     public class IpsNotifModule : IPackage
     {
         private IServiceProvider _serviceProvider;
-        private NotificationPanel _notificationPanel;
 
         /// <summary>
         /// Имя модуля (требуется IPackage)
@@ -160,9 +157,6 @@ namespace IPS_Notif
                 {
                     ToastManager.Instance.Show(notification);
                 }
-
-                // Добавляем в панель (если открыта)
-                _notificationPanel?.AddNotification(notification);
             }
             catch (Exception ex)
             {
