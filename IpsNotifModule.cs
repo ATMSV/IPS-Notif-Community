@@ -48,8 +48,11 @@ namespace IPS_Notif
                 // Настройка ToastManager
                 ConfigureToastManager();
 
-                // Подписка на уведомления
+                // Подписка на уведомления (через INotificationService)
                 StartNotificationListener();
+
+                // Запуск собственного polling почты
+                StartMailPolling();
 
                 DebugLogger.Log("[IpsNotifModule] Модуль загружен успешно");
 
@@ -71,8 +74,9 @@ namespace IPS_Notif
             {
                 DebugLogger.Log("[IpsNotifModule] Выгрузка модуля...");
 
-                // Останавливаем слушатель
+                // Останавливаем слушатели
                 ServiceProviderManager.NotificationListener?.Stop();
+                ServiceProviderManager.MailPollingService?.Stop();
 
                 // Закрываем все Toast
                 ToastManager.Instance.CloseAll();
@@ -180,6 +184,102 @@ namespace IPS_Notif
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка обработки клика по Toast", ex);
             }
+        }
+
+        /// <summary>
+        /// Запуск собственного polling почты
+        /// </summary>
+        private void StartMailPolling()
+        {
+            try
+            {
+                var settings = ServiceProviderManager.SettingsService;
+
+                // Проверяем включен ли polling
+                if (settings != null && !settings.PollingEnabled)
+                {
+                    DebugLogger.Log("[IpsNotifModule] MailPolling отключен в настройках");
+                    return;
+                }
+
+                var polling = ServiceProviderManager.MailPollingService;
+                if (polling == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] MailPollingService не создан");
+                    return;
+                }
+
+                // Настраиваем интервал из настроек (или 60 сек по умолчанию)
+                polling.IntervalSeconds = settings?.PollingIntervalSeconds ?? 60;
+
+                // Подписываемся на события
+                polling.OnNewMailDetected += OnNewMailDetected;
+                polling.OnUnreadCountChanged += OnUnreadCountChanged;
+
+                // Запускаем с небольшой задержкой (после полной загрузки IPS)
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    System.Threading.Thread.Sleep(5000); // 5 секунд задержка
+                    try
+                    {
+                        polling.Start();
+                        DebugLogger.Log("[IpsNotifModule] MailPollingService запущен");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.LogError("[IpsNotifModule] Ошибка запуска MailPollingService", ex);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка настройки MailPollingService", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик обнаружения новой почты
+        /// </summary>
+        private void OnNewMailDetected(int newCount)
+        {
+            try
+            {
+                DebugLogger.Log($"[IpsNotifModule] Обнаружено новых сообщений: {newCount}");
+
+                var notification = new NotificationItem
+                {
+                    ObjectId = DateTime.Now.Ticks,
+                    Subject = newCount == 1 ? "Новое сообщение" : $"Новых сообщений: {newCount}",
+                    Body = "У вас есть непрочитанная почта",
+                    CreatedDate = DateTime.Now,
+                    SenderName = "IPS PLM"
+                };
+
+                // Показываем Toast
+                if (Application.Current != null)
+                {
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        ToastManager.Instance.Show(notification);
+                    }));
+                }
+                else
+                {
+                    ToastManager.Instance.Show(notification);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка показа уведомления о новой почте", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик изменения количества непрочитанных
+        /// </summary>
+        private void OnUnreadCountChanged(long oldCount, long newCount)
+        {
+            DebugLogger.Log($"[IpsNotifModule] Количество непрочитанных изменилось: {oldCount} -> {newCount}");
         }
 
         /// <summary>

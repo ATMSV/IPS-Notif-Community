@@ -81,6 +81,7 @@
     <Compile Include="Data\NotificationRepository.cs" />
     <Compile Include="Data\ReadStateStore.cs" />
     <Compile Include="Services\NotificationListener.cs" />
+    <Compile Include="Services\MailPollingService.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Helpers\DebugLogger.cs" />
     <Compile Include="UI\Toast\ToastWindow.xaml.cs">

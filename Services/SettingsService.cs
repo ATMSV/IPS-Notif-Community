@@ -114,6 +114,39 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Интервал polling почты (секунды)
+        /// </summary>
+        public int PollingIntervalSeconds
+        {
+            get => _settings.PollingIntervalSeconds;
+            set
+            {
+                var clamped = Math.Max(10, Math.Min(600, value)); // 10 сек - 10 мин
+                if (_settings.PollingIntervalSeconds != clamped)
+                {
+                    _settings.PollingIntervalSeconds = clamped;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Включен ли polling почты
+        /// </summary>
+        public bool PollingEnabled
+        {
+            get => _settings.PollingEnabled;
+            set
+            {
+                if (_settings.PollingEnabled != value)
+                {
+                    _settings.PollingEnabled = value;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
         /// Загрузить настройки
         /// </summary>
         private void Load()
@@ -194,5 +227,11 @@ namespace IPS_Notif.Services
 
         [System.Runtime.Serialization.DataMember]
         public int HistoryDays { get; set; } = 7;
+
+        [System.Runtime.Serialization.DataMember]
+        public int PollingIntervalSeconds { get; set; } = 60; // 1 минута по умолчанию
+
+        [System.Runtime.Serialization.DataMember]
+        public bool PollingEnabled { get; set; } = true;
     }
 }
