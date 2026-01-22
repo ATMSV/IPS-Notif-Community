@@ -80,6 +80,9 @@ namespace IPS_Notif.Services
                     OnObjectsChanged);
                 DebugLogger.Log("[NotificationListener] Подписка на ObjectsChanged выполнена");
 
+                // ОТЛАДКА: Подписываемся на дополнительные события
+                SubscribeToAllEventsForDebug();
+
                 _isStarted = true;
                 DebugLogger.Log("[NotificationListener] Все подписки выполнены успешно");
             }
@@ -107,6 +110,62 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка получения имен событий", ex);
+            }
+        }
+
+        /// <summary>
+        /// Подписаться на ВСЕ события для отладки (временно)
+        /// </summary>
+        private void SubscribeToAllEventsForDebug()
+        {
+            try
+            {
+                DebugLogger.Log("[NotificationListener] === ПОДПИСКА НА ВСЕ СОБЫТИЯ ДЛЯ ОТЛАДКИ ===");
+
+                var eventNames = new[]
+                {
+                    "EmailAccountChanged",
+                    "ManagedObjectsCreated",
+                    "ManagedRelationsCreated",
+                    "ManagedRelationsInsert",
+                    "ObjectsCheckedIn",
+                    "ObjectsCheckedOut",
+                    "RecentObjectsChanged"
+                };
+
+                foreach (var eventName in eventNames)
+                {
+                    try
+                    {
+                        _notificationService.Subscribe(eventName, OnAnyEvent);
+                        DebugLogger.Log($"  Подписка на {eventName} выполнена");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"  Ошибка подписки на {eventName}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[NotificationListener] Ошибка подписки на все события", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик любого события (для отладки)
+        /// </summary>
+        private void OnAnyEvent(object sender, NotificationEventArgs args)
+        {
+            _eventCounter++;
+            try
+            {
+                DebugLogger.Log($"[NotificationListener] !!! СОБЫТИЕ #{_eventCounter}: {args.EventName} !!!");
+                LogEventArgsDetails(args, args.EventName);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError($"[NotificationListener] Ошибка обработки события {args.EventName}", ex);
             }
         }
 
