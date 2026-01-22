@@ -1,6 +1,7 @@
 <Window x:Class="IPS_Notif.UI.Toast.ToastWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:IPS_Notif.UI.Toast"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -13,6 +14,9 @@
         MouseLeftButtonDown="Window_MouseLeftButtonDown">
 
     <Window.Resources>
+        <!-- Конвертер должен быть объявлен ДО использования StaticResource -->
+        <local:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+
         <Storyboard x:Key="FadeIn">
             <DoubleAnimation Storyboard.TargetProperty="Opacity"
                              From="0" To="1" Duration="0:0:0.3"/>

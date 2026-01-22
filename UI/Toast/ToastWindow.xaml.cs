@@ -40,9 +40,6 @@ namespace IPS_Notif.UI.Toast
             _durationSeconds = durationSeconds;
             DataContext = notification;
 
-            // Добавляем конвертер для Visibility
-            Resources.Add("BoolToVisibility", new BoolToVisibilityConverter());
-
             // Начальная прозрачность
             Opacity = 0;
 
