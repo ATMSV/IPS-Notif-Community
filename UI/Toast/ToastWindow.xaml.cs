@@ -74,6 +74,12 @@ namespace IPS_Notif.UI.Toast
         private void ToastWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             _autoCloseTimer?.Stop();
+
+            // Если окно было создано в отдельном STA потоке - останавливаем Dispatcher
+            if (Application.Current == null)
+            {
+                Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            }
         }
 
         private void AutoCloseTimer_Tick(object sender, EventArgs e)

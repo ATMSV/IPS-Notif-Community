@@ -134,8 +134,33 @@ namespace IPS_Notif.UI.Toast
                 }
                 else
                 {
-                    DebugLogger.Log("[ToastManager] Создаем Toast напрямую (без Dispatcher)");
-                    CreateAndShowToast(notification);
+                    // Проверяем, находимся ли мы в STA потоке
+                    if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
+                    {
+                        DebugLogger.Log("[ToastManager] Создаем Toast напрямую (STA поток)");
+                        CreateAndShowToast(notification);
+                    }
+                    else
+                    {
+                        // Создаем STA поток для WPF окна
+                        DebugLogger.Log("[ToastManager] Создаем STA поток для Toast");
+                        var staThread = new System.Threading.Thread(() =>
+                        {
+                            try
+                            {
+                                CreateAndShowToast(notification);
+                                // Запускаем Dispatcher для обработки событий окна
+                                System.Windows.Threading.Dispatcher.Run();
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.LogError("[ToastManager] Ошибка в STA потоке", ex);
+                            }
+                        });
+                        staThread.SetApartmentState(System.Threading.ApartmentState.STA);
+                        staThread.IsBackground = true;
+                        staThread.Start();
+                    }
                 }
             }
             catch (Exception ex)
