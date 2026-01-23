@@ -1,7 +1,5 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Windows;
-using Intermech.Interfaces.Client;
 using Intermech.Interfaces.Plugins;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
@@ -45,7 +43,7 @@ namespace IPS_Notif
                 // Настройка ToastManager
                 ConfigureToastManager();
 
-                // Подписка на уведомления (через INotificationService)
+                // Подписка на уведомления (через INotificationService) - ОТКЛЮЧЕНО
                 StartNotificationListener();
 
                 // Запуск собственного polling почты
@@ -116,7 +114,7 @@ namespace IPS_Notif
         }
 
         /// <summary>
-        /// Запуск слушателя уведомлений
+        /// Запуск слушателя уведомлений (ОТКЛЮЧЕН - вызывает конфликты с IPS)
         /// </summary>
         private void StartNotificationListener()
         {
@@ -129,10 +127,7 @@ namespace IPS_Notif
                     return;
                 }
 
-                // Подписка на новые уведомления
-                listener.OnNewNotification += OnNewNotification;
-
-                // Запуск
+                // Запуск (подписки на события IPS отключены внутри)
                 listener.Start(_serviceProvider);
 
                 DebugLogger.Log("[IpsNotifModule] NotificationListener запущен");
@@ -144,27 +139,6 @@ namespace IPS_Notif
         }
 
         /// <summary>
-        /// Обработчик нового уведомления
-        /// </summary>
-        private void OnNewNotification(NotificationItem notification)
-        {
-            try
-            {
-                DebugLogger.Log($"[IpsNotifModule] Новое уведомление: {notification.Subject}");
-
-                // Показываем Toast
-                if (ServiceProviderManager.SettingsService?.ToastEnabled ?? true)
-                {
-                    ToastManager.Instance.Show(notification);
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка обработки уведомления", ex);
-            }
-        }
-
-        /// <summary>
         /// Обработчик клика по Toast
         /// </summary>
         private void OnToastClicked(NotificationItem notification)
@@ -172,7 +146,7 @@ namespace IPS_Notif
             try
             {
                 DebugLogger.Log($"[IpsNotifModule] Клик по Toast: {notification.Subject}");
-                // TODO: Открыть панель уведомлений когда будет реализована интеграция с меню
+                // TODO: Открыть почту IPS
             }
             catch (Exception ex)
             {
@@ -249,18 +223,8 @@ namespace IPS_Notif
                     SenderName = "IPS PLM"
                 };
 
-                // Показываем Toast
-                if (Application.Current != null)
-                {
-                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        ToastManager.Instance.Show(notification);
-                    }));
-                }
-                else
-                {
-                    ToastManager.Instance.Show(notification);
-                }
+                // WinForms - показываем Toast напрямую
+                ToastManager.Instance.Show(notification);
             }
             catch (Exception ex)
             {
@@ -294,28 +258,9 @@ namespace IPS_Notif
                     SenderName = "IPS-Notif"
                 };
 
-                if (Application.Current == null)
-                {
-                    DebugLogger.Log("[IpsNotifModule] Application.Current = null, показываем Toast напрямую");
-                    ToastManager.Instance.Show(testNotification);
-                    DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан (напрямую)");
-                }
-                else
-                {
-                    DebugLogger.Log("[IpsNotifModule] Application.Current найден, используем Dispatcher");
-                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        try
-                        {
-                            ToastManager.Instance.Show(testNotification);
-                            DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан (через Dispatcher)");
-                        }
-                        catch (Exception ex)
-                        {
-                            DebugLogger.LogError("[IpsNotifModule] Ошибка показа тестового Toast в Dispatcher", ex);
-                        }
-                    }), System.Windows.Threading.DispatcherPriority.Loaded);
-                }
+                // WinForms - показываем Toast напрямую
+                ToastManager.Instance.Show(testNotification);
+                DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан");
             }
             catch (Exception ex)
             {

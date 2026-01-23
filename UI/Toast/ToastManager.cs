@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Media;
-using System.Windows;
+using System.Windows.Forms;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 
 namespace IPS_Notif.UI.Toast
 {
     /// <summary>
-    /// Менеджер Toast-уведомлений
+    /// Менеджер Toast-уведомлений (WinForms)
     /// Управляет очередью, позиционированием и отображением Toast-окон
     /// </summary>
     public class ToastManager
@@ -17,7 +18,7 @@ namespace IPS_Notif.UI.Toast
         private static ToastManager _instance;
         private static readonly object _lock = new object();
 
-        private readonly List<ToastWindow> _activeToasts = new List<ToastWindow>();
+        private readonly List<ToastForm> _activeToasts = new List<ToastForm>();
         private readonly Queue<NotificationItem> _queue = new Queue<NotificationItem>();
 
         private int _maxToasts = 3;
@@ -77,12 +78,8 @@ namespace IPS_Notif.UI.Toast
         /// </summary>
         public void Show(NotificationItem notification)
         {
-            // ВРЕМЕННО ОТКЛЮЧЕНО: Toast окна вызывают конфликт с IPS WPF/WinForms interop
-            // TODO: Найти безопасный способ показа Toast в среде IPS
-            DebugLogger.Log($"[ToastManager] Show вызван (ОТКЛЮЧЕНО): {notification?.Subject ?? "null"}");
-            return;
+            DebugLogger.Log($"[ToastManager] Show вызван: {notification?.Subject ?? "null"}");
 
-            /*
             if (!_enabled || notification == null)
             {
                 DebugLogger.Log($"[ToastManager] Уведомление пропущено (enabled={_enabled}, notification={notification != null})");
@@ -109,14 +106,13 @@ namespace IPS_Notif.UI.Toast
                     }
                 }
 
-                DebugLogger.Log("[ToastManager] Вызываем ShowToast...");
+                DebugLogger.Log("[ToastManager] Создаём Toast...");
                 ShowToast(notification);
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[ToastManager] Ошибка показа уведомления", ex);
             }
-            */
         }
 
         /// <summary>
@@ -126,47 +122,8 @@ namespace IPS_Notif.UI.Toast
         {
             try
             {
-                DebugLogger.Log($"[ToastManager] ShowToast: Application.Current = {(Application.Current != null ? "есть" : "null")}");
-
-                // Создаем окно в UI-потоке
-                if (Application.Current?.Dispatcher != null)
-                {
-                    DebugLogger.Log("[ToastManager] Используем Dispatcher.Invoke");
-                    Application.Current.Dispatcher.Invoke(() =>
-                    {
-                        CreateAndShowToast(notification);
-                    });
-                }
-                else
-                {
-                    // Проверяем, находимся ли мы в STA потоке
-                    if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
-                    {
-                        DebugLogger.Log("[ToastManager] Создаем Toast напрямую (STA поток)");
-                        CreateAndShowToast(notification);
-                    }
-                    else
-                    {
-                        // Создаем STA поток для WPF окна
-                        DebugLogger.Log("[ToastManager] Создаем STA поток для Toast");
-                        var staThread = new System.Threading.Thread(() =>
-                        {
-                            try
-                            {
-                                CreateAndShowToast(notification);
-                                // Запускаем Dispatcher для обработки событий окна
-                                System.Windows.Threading.Dispatcher.Run();
-                            }
-                            catch (Exception ex)
-                            {
-                                DebugLogger.LogError("[ToastManager] Ошибка в STA потоке", ex);
-                            }
-                        });
-                        staThread.SetApartmentState(System.Threading.ApartmentState.STA);
-                        staThread.IsBackground = true;
-                        staThread.Start();
-                    }
-                }
+                // WinForms не требует специального потока - просто создаём форму
+                CreateAndShowToast(notification);
             }
             catch (Exception ex)
             {
@@ -176,7 +133,7 @@ namespace IPS_Notif.UI.Toast
 
         private void CreateAndShowToast(NotificationItem notification)
         {
-            var toast = new ToastWindow(notification, _durationSeconds);
+            var toast = new ToastForm(notification, _durationSeconds);
 
             toast.OnClick += (item) =>
             {
@@ -206,7 +163,7 @@ namespace IPS_Notif.UI.Toast
         /// <summary>
         /// Обработчик закрытия Toast
         /// </summary>
-        private void OnToastClosed(ToastWindow toast)
+        private void OnToastClosed(ToastForm toast)
         {
             lock (_lock)
             {
@@ -227,11 +184,11 @@ namespace IPS_Notif.UI.Toast
         /// <summary>
         /// Позиционировать Toast (правый нижний угол)
         /// </summary>
-        private void PositionToast(ToastWindow toast)
+        private void PositionToast(ToastForm toast)
         {
             try
             {
-                var workArea = SystemParameters.WorkArea;
+                var workArea = Screen.PrimaryScreen.WorkingArea;
                 int index;
 
                 lock (_lock)
@@ -256,7 +213,7 @@ namespace IPS_Notif.UI.Toast
         {
             try
             {
-                var workArea = SystemParameters.WorkArea;
+                var workArea = Screen.PrimaryScreen.WorkingArea;
 
                 for (int i = 0; i < _activeToasts.Count; i++)
                 {

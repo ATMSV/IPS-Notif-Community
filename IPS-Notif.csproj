@@ -34,6 +34,8 @@
     <Reference Include="PresentationFramework" />
     <Reference Include="System" />
     <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Data.DataSetExtensions" />
@@ -84,19 +86,11 @@
     <Compile Include="Services\MailPollingService.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Helpers\DebugLogger.cs" />
-    <Compile Include="UI\Toast\ToastWindow.xaml.cs">
-      <DependentUpon>ToastWindow.xaml</DependentUpon>
-    </Compile>
+    <Compile Include="UI\Toast\ToastForm.cs" />
     <Compile Include="UI\Toast\ToastManager.cs" />
     <Compile Include="IpsNotifModule.cs" />
     <Compile Include="ServiceProviderManager.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <Page Include="UI\Toast\ToastWindow.xaml">
-      <SubType>Designer</SubType>
-      <Generator>MSBuild:Compile</Generator>
-    </Page>
   </ItemGroup>
   <ItemGroup>
     <None Include="CLAUDE.md" />
