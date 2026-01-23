@@ -1,0 +1,335 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using IPS_Notif.Helpers;
+using IPS_Notif.Services;
+
+namespace IPS_Notif.UI.Settings
+{
+    /// <summary>
+    /// Форма настроек IPS-Notif
+    /// </summary>
+    public class SettingsForm : Form
+    {
+        private readonly SettingsService _settings;
+
+        // Контролы
+        private CheckBox _chkToastEnabled;
+        private CheckBox _chkSoundEnabled;
+        private CheckBox _chkAutoClose;
+        private NumericUpDown _numDuration;
+        private ComboBox _cmbPosition;
+        private NumericUpDown _numPollingInterval;
+        private NumericUpDown _numMaxToasts;
+        private CheckBox _chkDebugLogging;
+        private Button _btnSave;
+        private Button _btnCancel;
+        private Button _btnTestToast;
+
+        public SettingsForm(SettingsService settings)
+        {
+            _settings = settings;
+            InitializeForm();
+            InitializeControls();
+            LoadSettings();
+        }
+
+        private void InitializeForm()
+        {
+            Text = "Настройки уведомлений IPS-Notif";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(420, 400);
+            BackColor = Color.FromArgb(240, 240, 240);
+            Font = new Font("Segoe UI", 9);
+        }
+
+        private void InitializeControls()
+        {
+            int y = 20;
+            int rowHeight = 32;
+
+            // === Группа: Уведомления ===
+            var grpNotifications = new GroupBox
+            {
+                Text = "Уведомления",
+                Location = new Point(10, y),
+                Size = new Size(385, 140)
+            };
+            Controls.Add(grpNotifications);
+
+            int gy = 25;
+
+            // Включить уведомления
+            _chkToastEnabled = new CheckBox
+            {
+                Text = "Включить уведомления",
+                Location = new Point(15, gy),
+                Size = new Size(200, 24),
+                Checked = true
+            };
+            grpNotifications.Controls.Add(_chkToastEnabled);
+            gy += rowHeight;
+
+            // Звук
+            _chkSoundEnabled = new CheckBox
+            {
+                Text = "Звук уведомления",
+                Location = new Point(15, gy),
+                Size = new Size(200, 24),
+                Checked = true
+            };
+            grpNotifications.Controls.Add(_chkSoundEnabled);
+            gy += rowHeight;
+
+            // Автозакрытие
+            _chkAutoClose = new CheckBox
+            {
+                Text = "Автозакрытие через:",
+                Location = new Point(15, gy),
+                Size = new Size(160, 24),
+                Checked = false
+            };
+            _chkAutoClose.CheckedChanged += ChkAutoClose_CheckedChanged;
+            grpNotifications.Controls.Add(_chkAutoClose);
+
+            _numDuration = new NumericUpDown
+            {
+                Location = new Point(180, gy),
+                Size = new Size(60, 24),
+                Minimum = 3,
+                Maximum = 30,
+                Value = 5,
+                Enabled = false
+            };
+            grpNotifications.Controls.Add(_numDuration);
+
+            var lblSec = new Label
+            {
+                Text = "сек",
+                Location = new Point(245, gy + 3),
+                Size = new Size(30, 20)
+            };
+            grpNotifications.Controls.Add(lblSec);
+            gy += rowHeight;
+
+            // Позиция
+            var lblPosition = new Label
+            {
+                Text = "Позиция на экране:",
+                Location = new Point(15, gy + 3),
+                Size = new Size(140, 20)
+            };
+            grpNotifications.Controls.Add(lblPosition);
+
+            _cmbPosition = new ComboBox
+            {
+                Location = new Point(180, gy),
+                Size = new Size(180, 24),
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbPosition.Items.AddRange(new object[]
+            {
+                "Справа снизу",
+                "Слева снизу",
+                "Справа сверху",
+                "Слева сверху"
+            });
+            _cmbPosition.SelectedIndex = 0;
+            grpNotifications.Controls.Add(_cmbPosition);
+
+            y += 150;
+
+            // === Группа: Проверка почты ===
+            var grpPolling = new GroupBox
+            {
+                Text = "Проверка почты",
+                Location = new Point(10, y),
+                Size = new Size(385, 75)
+            };
+            Controls.Add(grpPolling);
+
+            gy = 25;
+
+            // Интервал проверки
+            var lblInterval = new Label
+            {
+                Text = "Интервал проверки:",
+                Location = new Point(15, gy + 3),
+                Size = new Size(140, 20)
+            };
+            grpPolling.Controls.Add(lblInterval);
+
+            _numPollingInterval = new NumericUpDown
+            {
+                Location = new Point(180, gy),
+                Size = new Size(60, 24),
+                Minimum = 10,
+                Maximum = 600,
+                Value = 60
+            };
+            grpPolling.Controls.Add(_numPollingInterval);
+
+            var lblSecInterval = new Label
+            {
+                Text = "сек (10-600)",
+                Location = new Point(245, gy + 3),
+                Size = new Size(100, 20)
+            };
+            grpPolling.Controls.Add(lblSecInterval);
+            gy += rowHeight;
+
+            // Макс. Toast
+            var lblMaxToasts = new Label
+            {
+                Text = "Макс. уведомлений:",
+                Location = new Point(15, gy + 3),
+                Size = new Size(140, 20)
+            };
+            grpPolling.Controls.Add(lblMaxToasts);
+
+            _numMaxToasts = new NumericUpDown
+            {
+                Location = new Point(180, gy),
+                Size = new Size(60, 24),
+                Minimum = 1,
+                Maximum = 10,
+                Value = 3
+            };
+            grpPolling.Controls.Add(_numMaxToasts);
+
+            y += 85;
+
+            // === Группа: Отладка ===
+            var grpDebug = new GroupBox
+            {
+                Text = "Отладка",
+                Location = new Point(10, y),
+                Size = new Size(385, 55)
+            };
+            Controls.Add(grpDebug);
+
+            _chkDebugLogging = new CheckBox
+            {
+                Text = "Включить логирование (файл на рабочем столе)",
+                Location = new Point(15, 22),
+                Size = new Size(350, 24),
+                Checked = false
+            };
+            grpDebug.Controls.Add(_chkDebugLogging);
+
+            y += 65;
+
+            // === Кнопки ===
+            _btnTestToast = new Button
+            {
+                Text = "Тестовое уведомление",
+                Location = new Point(10, y + 10),
+                Size = new Size(150, 30)
+            };
+            _btnTestToast.Click += BtnTestToast_Click;
+            Controls.Add(_btnTestToast);
+
+            _btnSave = new Button
+            {
+                Text = "Сохранить",
+                Location = new Point(205, y + 10),
+                Size = new Size(90, 30),
+                DialogResult = DialogResult.OK
+            };
+            _btnSave.Click += BtnSave_Click;
+            Controls.Add(_btnSave);
+
+            _btnCancel = new Button
+            {
+                Text = "Отмена",
+                Location = new Point(305, y + 10),
+                Size = new Size(90, 30),
+                DialogResult = DialogResult.Cancel
+            };
+            Controls.Add(_btnCancel);
+
+            AcceptButton = _btnSave;
+            CancelButton = _btnCancel;
+        }
+
+        private void ChkAutoClose_CheckedChanged(object sender, EventArgs e)
+        {
+            _numDuration.Enabled = _chkAutoClose.Checked;
+        }
+
+        private void LoadSettings()
+        {
+            _chkToastEnabled.Checked = _settings.ToastEnabled;
+            _chkSoundEnabled.Checked = _settings.SoundEnabled;
+            _chkAutoClose.Checked = _settings.AutoCloseToast;
+            _numDuration.Value = _settings.ToastDurationSeconds;
+            _numDuration.Enabled = _chkAutoClose.Checked;
+            _cmbPosition.SelectedIndex = (int)_settings.ToastPosition;
+            _numPollingInterval.Value = _settings.PollingIntervalSeconds;
+            _numMaxToasts.Value = _settings.MaxToastCount;
+            _chkDebugLogging.Checked = _settings.DebugLoggingEnabled;
+        }
+
+        private void BtnSave_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                _settings.ToastEnabled = _chkToastEnabled.Checked;
+                _settings.SoundEnabled = _chkSoundEnabled.Checked;
+                _settings.AutoCloseToast = _chkAutoClose.Checked;
+                _settings.ToastDurationSeconds = (int)_numDuration.Value;
+                _settings.ToastPosition = (ToastPosition)_cmbPosition.SelectedIndex;
+                _settings.PollingIntervalSeconds = (int)_numPollingInterval.Value;
+                _settings.MaxToastCount = (int)_numMaxToasts.Value;
+                _settings.DebugLoggingEnabled = _chkDebugLogging.Checked;
+
+                DebugLogger.Log("[SettingsForm] Настройки сохранены пользователем");
+
+                MessageBox.Show(
+                    "Настройки сохранены.\n\nНекоторые изменения вступят в силу после перезапуска IPS.",
+                    "Настройки",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[SettingsForm] Ошибка сохранения", ex);
+                MessageBox.Show(
+                    $"Ошибка сохранения настроек:\n{ex.Message}",
+                    "Ошибка",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private void BtnTestToast_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                // Применяем текущие настройки для теста
+                var position = (ToastPosition)_cmbPosition.SelectedIndex;
+                var autoClose = _chkAutoClose.Checked;
+                var duration = (int)_numDuration.Value;
+                var sound = _chkSoundEnabled.Checked;
+
+                // Вызываем событие для показа тестового Toast
+                OnTestToastRequested?.Invoke(position, autoClose ? duration : 0, sound);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[SettingsForm] Ошибка тестового уведомления", ex);
+            }
+        }
+
+        /// <summary>
+        /// Событие для запроса тестового Toast
+        /// </summary>
+        public event Action<ToastPosition, int, bool> OnTestToastRequested;
+    }
+}

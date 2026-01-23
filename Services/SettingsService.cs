@@ -1,11 +1,23 @@
 using System;
 using System.IO;
+using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using IPS_Notif.Helpers;
 
 namespace IPS_Notif.Services
 {
+    /// <summary>
+    /// Позиция Toast на экране
+    /// </summary>
+    public enum ToastPosition
+    {
+        BottomRight = 0,
+        BottomLeft = 1,
+        TopRight = 2,
+        TopLeft = 3
+    }
+
     /// <summary>
     /// Сервис настроек модуля
     /// </summary>
@@ -147,6 +159,55 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Включено ли отладочное логирование
+        /// </summary>
+        public bool DebugLoggingEnabled
+        {
+            get => _settings.DebugLoggingEnabled;
+            set
+            {
+                if (_settings.DebugLoggingEnabled != value)
+                {
+                    _settings.DebugLoggingEnabled = value;
+                    DebugLogger.IsEnabled = value;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Позиция Toast на экране
+        /// </summary>
+        public ToastPosition ToastPosition
+        {
+            get => _settings.ToastPosition;
+            set
+            {
+                if (_settings.ToastPosition != value)
+                {
+                    _settings.ToastPosition = value;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Автозакрытие Toast (0 = только по клику)
+        /// </summary>
+        public bool AutoCloseToast
+        {
+            get => _settings.AutoCloseToast;
+            set
+            {
+                if (_settings.AutoCloseToast != value)
+                {
+                    _settings.AutoCloseToast = value;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
         /// Загрузить настройки
         /// </summary>
         private void Load()
@@ -181,9 +242,18 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Перезагрузить настройки из файла
+        /// </summary>
+        public void Reload()
+        {
+            Load();
+            DebugLogger.IsEnabled = _settings.DebugLoggingEnabled;
+        }
+
+        /// <summary>
         /// Сохранить настройки
         /// </summary>
-        private void Save()
+        public void Save()
         {
             lock (_lock)
             {
@@ -210,28 +280,37 @@ namespace IPS_Notif.Services
     /// <summary>
     /// Структура настроек
     /// </summary>
-    [System.Runtime.Serialization.DataContract]
+    [DataContract]
     internal class NotifSettings
     {
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public bool ToastEnabled { get; set; } = true;
 
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public int ToastDurationSeconds { get; set; } = 5;
 
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public bool SoundEnabled { get; set; } = true;
 
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public int MaxToastCount { get; set; } = 3;
 
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public int HistoryDays { get; set; } = 7;
 
-        [System.Runtime.Serialization.DataMember]
-        public int PollingIntervalSeconds { get; set; } = 60; // 1 минута по умолчанию
+        [DataMember]
+        public int PollingIntervalSeconds { get; set; } = 60;
 
-        [System.Runtime.Serialization.DataMember]
+        [DataMember]
         public bool PollingEnabled { get; set; } = true;
+
+        [DataMember]
+        public bool DebugLoggingEnabled { get; set; } = false;
+
+        [DataMember]
+        public ToastPosition ToastPosition { get; set; } = ToastPosition.BottomRight;
+
+        [DataMember]
+        public bool AutoCloseToast { get; set; } = false; // По умолчанию закрывается только по клику
     }
 }

@@ -1,9 +1,11 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using Intermech.Interfaces.Plugins;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 using IPS_Notif.Services;
+using IPS_Notif.UI.Settings;
 using IPS_Notif.UI.Toast;
 
 namespace IPS_Notif
@@ -31,14 +33,21 @@ namespace IPS_Notif
             {
                 _serviceProvider = serviceProvider;
 
-                // Включаем отладочное логирование
-                DebugLogger.IsEnabled = true;
-                DebugLogger.Clear();
-                DebugLogger.Log("========================================");
-                DebugLogger.Log("[IpsNotifModule] Загрузка модуля...");
-
                 // Инициализация сервисов
                 ServiceProviderManager.Initialize(serviceProvider);
+
+                // Применяем настройки логирования
+                var settings = ServiceProviderManager.SettingsService;
+                DebugLogger.IsEnabled = settings?.DebugLoggingEnabled ?? false;
+
+                // При первом запуске включаем логирование для отладки
+                if (DebugLogger.IsEnabled)
+                {
+                    DebugLogger.Clear();
+                }
+
+                DebugLogger.Log("========================================");
+                DebugLogger.Log("[IpsNotifModule] Загрузка модуля...");
 
                 // Настройка ToastManager
                 ConfigureToastManager();
@@ -49,10 +58,16 @@ namespace IPS_Notif
                 // Запуск собственного polling почты
                 StartMailPolling();
 
+                // Регистрация меню "Настройки уведомлений"
+                RegisterSettingsMenu();
+
                 DebugLogger.Log("[IpsNotifModule] Модуль загружен успешно");
 
-                // Тестовый Toast для проверки работы системы уведомлений
-                ShowTestToast();
+                // Тестовый Toast для проверки работы системы уведомлений (только если включено логирование)
+                if (settings?.DebugLoggingEnabled == true)
+                {
+                    ShowTestToast();
+                }
             }
             catch (Exception ex)
             {
@@ -100,10 +115,15 @@ namespace IPS_Notif
                     enabled: settings?.ToastEnabled ?? true,
                     maxToasts: settings?.MaxToastCount ?? 3,
                     durationSeconds: settings?.ToastDurationSeconds ?? 5,
-                    soundEnabled: settings?.SoundEnabled ?? true);
+                    soundEnabled: settings?.SoundEnabled ?? true,
+                    position: settings?.ToastPosition ?? ToastPosition.BottomRight,
+                    autoClose: settings?.AutoCloseToast ?? false);
 
                 // Подписка на клик по Toast
                 ToastManager.Instance.OnNotificationClick += OnToastClicked;
+
+                // Подписка на правый клик (открытие настроек)
+                ToastManager.Instance.OnSettingsRequested += ShowSettingsDialog;
 
                 DebugLogger.Log("[IpsNotifModule] ToastManager настроен");
             }
@@ -265,6 +285,221 @@ namespace IPS_Notif
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка создания тестового Toast", ex);
+            }
+        }
+
+        /// <summary>
+        /// Регистрация меню настроек (через рефлексию для совместимости)
+        /// </summary>
+        private void RegisterSettingsMenu()
+        {
+            try
+            {
+                // Пробуем найти BarManager через рефлексию
+                var barManagerType = Type.GetType("Intermech.Bars.BarManager, Intermech.Bars");
+                if (barManagerType == null)
+                {
+                    // Ищем в загруженных сборках
+                    foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        barManagerType = asm.GetType("Intermech.Bars.BarManager");
+                        if (barManagerType != null) break;
+                    }
+                }
+
+                if (barManagerType == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Тип BarManager не найден - меню не добавлено");
+                    DebugLogger.Log("[IpsNotifModule] Настройки доступны через правый клик по уведомлению");
+                    return;
+                }
+
+                var barManager = _serviceProvider.GetService(barManagerType);
+                if (barManager == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] BarManager не найден в сервисах");
+                    return;
+                }
+
+                // Получаем Items
+                var itemsProp = barManagerType.GetProperty("Items");
+                if (itemsProp == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Свойство Items не найдено");
+                    return;
+                }
+
+                var items = itemsProp.GetValue(barManager) as System.Collections.IEnumerable;
+                if (items == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Items пусто");
+                    return;
+                }
+
+                // Ищем меню "Модули"
+                object modulesMenu = null;
+                var barSubItemType = barManagerType.Assembly.GetType("Intermech.Bars.BarSubItem");
+
+                foreach (var item in items)
+                {
+                    if (barSubItemType != null && barSubItemType.IsInstanceOfType(item))
+                    {
+                        var contentProp = item.GetType().GetProperty("Content");
+                        var content = contentProp?.GetValue(item)?.ToString();
+                        if (content == "Модули")
+                        {
+                            modulesMenu = item;
+                            break;
+                        }
+                    }
+                }
+
+                if (modulesMenu == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Меню 'Модули' не найдено");
+                    return;
+                }
+
+                // Создаём пункт меню
+                var barButtonItemType = barManagerType.Assembly.GetType("Intermech.Bars.BarButtonItem");
+                if (barButtonItemType == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Тип BarButtonItem не найден");
+                    return;
+                }
+
+                var menuItem = Activator.CreateInstance(barButtonItemType);
+                var contentPropBtn = barButtonItemType.GetProperty("Content");
+                contentPropBtn?.SetValue(menuItem, "Настройки уведомлений");
+
+                // Подписываемся на клик
+                var itemClickEvent = barButtonItemType.GetEvent("ItemClick");
+                if (itemClickEvent != null)
+                {
+                    var handler = Delegate.CreateDelegate(
+                        itemClickEvent.EventHandlerType,
+                        this,
+                        typeof(IpsNotifModule).GetMethod("OnSettingsMenuClick",
+                            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+                    itemClickEvent.AddEventHandler(menuItem, handler);
+                }
+
+                // Добавляем в меню
+                var menuItemsProp = modulesMenu.GetType().GetProperty("Items");
+                var menuItems = menuItemsProp?.GetValue(modulesMenu);
+                var addMethod = menuItems?.GetType().GetMethod("Add", new[] { barButtonItemType });
+                addMethod?.Invoke(menuItems, new[] { menuItem });
+
+                DebugLogger.Log("[IpsNotifModule] Меню 'Настройки уведомлений' добавлено");
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка регистрации меню", ex);
+                DebugLogger.Log("[IpsNotifModule] Настройки доступны через правый клик по уведомлению");
+            }
+        }
+
+        /// <summary>
+        /// Обработчик клика по меню настроек
+        /// </summary>
+        private void OnSettingsMenuClick(object sender, EventArgs e)
+        {
+            ShowSettingsDialog();
+        }
+
+        /// <summary>
+        /// Показать диалог настроек
+        /// </summary>
+        private void ShowSettingsDialog()
+        {
+            try
+            {
+                DebugLogger.Log("[IpsNotifModule] Открытие настроек...");
+
+                var settings = ServiceProviderManager.SettingsService;
+                var form = new SettingsForm(settings);
+
+                // Обработка тестового Toast
+                form.OnTestToastRequested += (position, duration, sound) =>
+                {
+                    var testNotification = new NotificationItem
+                    {
+                        ObjectId = DateTime.Now.Ticks,
+                        Subject = "Тестовое уведомление",
+                        Body = $"Позиция: {GetPositionName(position)}, Автозакрытие: {(duration > 0 ? duration + " сек" : "нет")}",
+                        CreatedDate = DateTime.Now,
+                        SenderName = "IPS-Notif"
+                    };
+
+                    // Временно применяем настройки для теста
+                    ToastManager.Instance.UpdateSettings(
+                        enabled: true,
+                        maxToasts: 3,
+                        durationSeconds: duration,
+                        soundEnabled: sound,
+                        position: position,
+                        autoClose: duration > 0);
+
+                    ToastManager.Instance.Show(testNotification);
+                };
+
+                if (form.ShowDialog() == DialogResult.OK)
+                {
+                    // Применяем новые настройки
+                    ApplySettings();
+                    DebugLogger.Log("[IpsNotifModule] Настройки применены");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка открытия настроек", ex);
+                MessageBox.Show(
+                    $"Ошибка открытия настроек:\n{ex.Message}",
+                    "Ошибка",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>
+        /// Применить настройки
+        /// </summary>
+        private void ApplySettings()
+        {
+            var settings = ServiceProviderManager.SettingsService;
+
+            // Обновляем логирование
+            DebugLogger.IsEnabled = settings.DebugLoggingEnabled;
+
+            // Обновляем ToastManager
+            ToastManager.Instance.UpdateSettings(
+                enabled: settings.ToastEnabled,
+                maxToasts: settings.MaxToastCount,
+                durationSeconds: settings.ToastDurationSeconds,
+                soundEnabled: settings.SoundEnabled,
+                position: settings.ToastPosition,
+                autoClose: settings.AutoCloseToast);
+
+            // Обновляем интервал polling
+            var polling = ServiceProviderManager.MailPollingService;
+            if (polling != null)
+            {
+                polling.IntervalSeconds = settings.PollingIntervalSeconds;
+            }
+        }
+
+        /// <summary>
+        /// Получить название позиции
+        /// </summary>
+        private string GetPositionName(ToastPosition position)
+        {
+            switch (position)
+            {
+                case ToastPosition.TopLeft: return "Сверху слева";
+                case ToastPosition.TopRight: return "Сверху справа";
+                case ToastPosition.BottomLeft: return "Снизу слева";
+                case ToastPosition.BottomRight: return "Снизу справа";
+                default: return position.ToString();
             }
         }
     }

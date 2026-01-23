@@ -40,6 +40,11 @@ namespace IPS_Notif.UI.Toast
         /// </summary>
         public event Action<ToastForm> ToastClosed;
 
+        /// <summary>
+        /// Событие запроса открытия настроек (правый клик)
+        /// </summary>
+        public event Action SettingsRequested;
+
         public ToastForm(NotificationItem notification, int durationSeconds = 5)
         {
             Notification = notification;
@@ -154,8 +159,17 @@ namespace IPS_Notif.UI.Toast
 
         private void SetupTimers()
         {
-            // Таймер автозакрытия ОТКЛЮЧЁН - Toast закрывается только по клику
+            // Таймер автозакрытия (если _durationMs > 0)
             _autoCloseTimer = new Timer();
+            if (_durationMs > 0)
+            {
+                _autoCloseTimer.Interval = _durationMs;
+                _autoCloseTimer.Tick += (s, e) =>
+                {
+                    _autoCloseTimer.Stop();
+                    CloseWithAnimation();
+                };
+            }
 
             // Таймер анимации
             _fadeTimer = new Timer
@@ -202,7 +216,11 @@ namespace IPS_Notif.UI.Toast
                 {
                     _opacity = 1;
                     _fadeTimer.Stop();
-                    // Автозакрытие отключено - Toast закрывается только по клику
+                    // Запускаем таймер автозакрытия если настроено
+                    if (_durationMs > 0)
+                    {
+                        _autoCloseTimer.Start();
+                    }
                 }
             }
 
@@ -232,14 +250,29 @@ namespace IPS_Notif.UI.Toast
 
         private void ToastForm_MouseEnter(object sender, EventArgs e)
         {
-            // Подсветка при наведении
+            // Подсветка при наведении и пауза автозакрытия
             BackColor = Color.FromArgb(55, 55, 58);
+            if (_durationMs > 0)
+            {
+                _autoCloseTimer.Stop();
+            }
         }
 
         private void ToastForm_MouseLeave(object sender, EventArgs e)
         {
             // Убираем подсветку
             BackColor = Color.FromArgb(45, 45, 48);
+
+            // Возобновляем автозакрытие если мышь покинула форму
+            if (_durationMs > 0 && !_isClosing)
+            {
+                Point cursorPos = PointToClient(Cursor.Position);
+                if (!ClientRectangle.Contains(cursorPos))
+                {
+                    _autoCloseTimer.Interval = 2000; // Короткая задержка после ухода мыши
+                    _autoCloseTimer.Start();
+                }
+            }
         }
 
         private void ToastForm_MouseClick(object sender, MouseEventArgs e)
@@ -249,6 +282,11 @@ namespace IPS_Notif.UI.Toast
                 DebugLogger.Log($"[ToastForm] Клик по уведомлению: {Notification.Subject}");
                 NotificationClicked?.Invoke(Notification);
                 CloseWithAnimation();
+            }
+            else if (e.Button == MouseButtons.Right)
+            {
+                DebugLogger.Log("[ToastForm] Правый клик - открытие настроек");
+                SettingsRequested?.Invoke();
             }
         }
 

@@ -88,6 +88,7 @@
     <Compile Include="Helpers\DebugLogger.cs" />
     <Compile Include="UI\Toast\ToastForm.cs" />
     <Compile Include="UI\Toast\ToastManager.cs" />
+    <Compile Include="UI\Settings\SettingsForm.cs" />
     <Compile Include="IpsNotifModule.cs" />
     <Compile Include="ServiceProviderManager.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

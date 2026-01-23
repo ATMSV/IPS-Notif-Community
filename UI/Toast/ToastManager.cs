@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
+using IPS_Notif.Services;
 
 namespace IPS_Notif.UI.Toast
 {
@@ -23,22 +24,27 @@ namespace IPS_Notif.UI.Toast
         private readonly Queue<NotificationItem> _queue = new Queue<NotificationItem>();
 
         private int _maxToasts = 3;
-        private int _durationSeconds = 5;
+        private int _durationSeconds = 0; // 0 = без автозакрытия
         private bool _soundEnabled = true;
         private bool _enabled = true;
+        private ToastPosition _position = ToastPosition.BottomRight;
 
         // Для маршалирования в UI поток
         private SynchronizationContext _syncContext;
         private Control _invokeControl;
 
         private const int TOAST_HEIGHT = 110; // Высота Toast + отступ
-        private const int MARGIN_RIGHT = 20;
-        private const int MARGIN_BOTTOM = 20;
+        private const int MARGIN = 20;
 
         /// <summary>
         /// Событие клика по уведомлению
         /// </summary>
         public event Action<NotificationItem> OnNotificationClick;
+
+        /// <summary>
+        /// Событие запроса открытия настроек (правый клик по Toast)
+        /// </summary>
+        public event Action OnSettingsRequested;
 
         /// <summary>
         /// Singleton instance
@@ -68,12 +74,14 @@ namespace IPS_Notif.UI.Toast
         /// <summary>
         /// Настроить менеджер
         /// </summary>
-        public void Configure(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled)
+        public void Configure(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
+            ToastPosition position = ToastPosition.BottomRight, bool autoClose = false)
         {
             _enabled = enabled;
-            _maxToasts = Math.Max(1, Math.Min(5, maxToasts));
-            _durationSeconds = Math.Max(3, Math.Min(15, durationSeconds));
+            _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
+            _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
             _soundEnabled = soundEnabled;
+            _position = position;
 
             // Захватываем контекст синхронизации UI потока
             _syncContext = SynchronizationContext.Current;
@@ -85,8 +93,23 @@ namespace IPS_Notif.UI.Toast
                 _invokeControl.CreateControl(); // Создаём Handle
             }
 
-            DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={durationSeconds}s, sound={soundEnabled}");
+            DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, sound={soundEnabled}, position={position}");
             DebugLogger.Log($"[ToastManager] SyncContext: {_syncContext?.GetType().Name ?? "null"}, InvokeControl.IsHandleCreated: {_invokeControl?.IsHandleCreated}");
+        }
+
+        /// <summary>
+        /// Обновить настройки (без пересоздания контрола)
+        /// </summary>
+        public void UpdateSettings(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
+            ToastPosition position, bool autoClose)
+        {
+            _enabled = enabled;
+            _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
+            _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
+            _soundEnabled = soundEnabled;
+            _position = position;
+
+            DebugLogger.Log($"[ToastManager] Settings updated: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, position={position}");
         }
 
         /// <summary>
@@ -170,6 +193,11 @@ namespace IPS_Notif.UI.Toast
                 OnNotificationClick?.Invoke(item);
             };
 
+            toast.SettingsRequested += () =>
+            {
+                OnSettingsRequested?.Invoke();
+            };
+
             toast.ToastClosed += OnToastClosed;
 
             lock (_lock)
@@ -212,7 +240,7 @@ namespace IPS_Notif.UI.Toast
         }
 
         /// <summary>
-        /// Позиционировать Toast (правый нижний угол)
+        /// Позиционировать Toast
         /// </summary>
         private void PositionToast(ToastForm toast)
         {
@@ -226,9 +254,9 @@ namespace IPS_Notif.UI.Toast
                     index = _activeToasts.IndexOf(toast);
                 }
 
-                // Позиция справа снизу, стек вверх
-                toast.Left = workArea.Right - toast.Width - MARGIN_RIGHT;
-                toast.Top = workArea.Bottom - TOAST_HEIGHT - (index * TOAST_HEIGHT) - MARGIN_BOTTOM;
+                var pos = CalculatePosition(workArea, toast.Width, index);
+                toast.Left = pos.X;
+                toast.Top = pos.Y;
             }
             catch (Exception ex)
             {
@@ -248,14 +276,49 @@ namespace IPS_Notif.UI.Toast
                 for (int i = 0; i < _activeToasts.Count; i++)
                 {
                     var toast = _activeToasts[i];
-                    toast.Left = workArea.Right - toast.Width - MARGIN_RIGHT;
-                    toast.Top = workArea.Bottom - TOAST_HEIGHT - (i * TOAST_HEIGHT) - MARGIN_BOTTOM;
+                    var pos = CalculatePosition(workArea, toast.Width, i);
+                    toast.Left = pos.X;
+                    toast.Top = pos.Y;
                 }
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[ToastManager] Ошибка репозиционирования", ex);
             }
+        }
+
+        /// <summary>
+        /// Вычислить позицию Toast на экране
+        /// </summary>
+        private Point CalculatePosition(Rectangle workArea, int toastWidth, int index)
+        {
+            int x, y;
+
+            switch (_position)
+            {
+                case ToastPosition.TopLeft:
+                    x = workArea.Left + MARGIN;
+                    y = workArea.Top + MARGIN + (index * TOAST_HEIGHT);
+                    break;
+
+                case ToastPosition.TopRight:
+                    x = workArea.Right - toastWidth - MARGIN;
+                    y = workArea.Top + MARGIN + (index * TOAST_HEIGHT);
+                    break;
+
+                case ToastPosition.BottomLeft:
+                    x = workArea.Left + MARGIN;
+                    y = workArea.Bottom - TOAST_HEIGHT - (index * TOAST_HEIGHT) - MARGIN;
+                    break;
+
+                case ToastPosition.BottomRight:
+                default:
+                    x = workArea.Right - toastWidth - MARGIN;
+                    y = workArea.Bottom - TOAST_HEIGHT - (index * TOAST_HEIGHT) - MARGIN;
+                    break;
+            }
+
+            return new Point(x, y);
         }
 
         /// <summary>
