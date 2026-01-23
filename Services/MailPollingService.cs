@@ -135,6 +135,13 @@ namespace IPS_Notif.Services
                     long currentCount = GetUnreadCount();
                     DebugLogger.Log($"[MailPollingService] Непрочитанных: {currentCount} (было: {_lastUnreadCount})");
 
+                    // Игнорируем -1 (ошибка получения данных)
+                    if (currentCount < 0)
+                    {
+                        DebugLogger.Log("[MailPollingService] Пропуск: получено -1 (ошибка)");
+                        return;
+                    }
+
                     if (currentCount != _lastUnreadCount)
                     {
                         long oldCount = _lastUnreadCount;

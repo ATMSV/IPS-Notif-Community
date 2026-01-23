@@ -122,7 +122,7 @@ namespace IPS_Notif.UI.Toast
                     }
                 }
 
-                DebugLogger.Log("[ToastManager] Создаём Toast...");
+                DebugLogger.Log($"[ToastManager] Создаём Toast... (активных: {_activeToasts.Count}, в очереди: {_queue.Count})");
                 ShowToast(notification);
             }
             catch (Exception ex)
