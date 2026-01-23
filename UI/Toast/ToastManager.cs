@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Media;
+using System.Threading;
 using System.Windows.Forms;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
@@ -25,6 +26,10 @@ namespace IPS_Notif.UI.Toast
         private int _durationSeconds = 5;
         private bool _soundEnabled = true;
         private bool _enabled = true;
+
+        // Для маршалирования в UI поток
+        private SynchronizationContext _syncContext;
+        private Control _invokeControl;
 
         private const int TOAST_HEIGHT = 110; // Высота Toast + отступ
         private const int MARGIN_RIGHT = 20;
@@ -70,7 +75,18 @@ namespace IPS_Notif.UI.Toast
             _durationSeconds = Math.Max(3, Math.Min(15, durationSeconds));
             _soundEnabled = soundEnabled;
 
+            // Захватываем контекст синхронизации UI потока
+            _syncContext = SynchronizationContext.Current;
+
+            // Создаём скрытый контрол для Invoke (работает надёжнее чем SyncContext)
+            if (_invokeControl == null || _invokeControl.IsDisposed)
+            {
+                _invokeControl = new Control();
+                _invokeControl.CreateControl(); // Создаём Handle
+            }
+
             DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={durationSeconds}s, sound={soundEnabled}");
+            DebugLogger.Log($"[ToastManager] SyncContext: {_syncContext?.GetType().Name ?? "null"}, InvokeControl.IsHandleCreated: {_invokeControl?.IsHandleCreated}");
         }
 
         /// <summary>
@@ -122,8 +138,22 @@ namespace IPS_Notif.UI.Toast
         {
             try
             {
-                // WinForms не требует специального потока - просто создаём форму
-                CreateAndShowToast(notification);
+                // Проверяем, нужно ли маршалировать в UI поток
+                if (_invokeControl != null && _invokeControl.IsHandleCreated && _invokeControl.InvokeRequired)
+                {
+                    DebugLogger.Log("[ToastManager] Маршалируем в UI поток через Invoke...");
+                    _invokeControl.BeginInvoke(new Action(() => CreateAndShowToast(notification)));
+                }
+                else if (_syncContext != null && SynchronizationContext.Current != _syncContext)
+                {
+                    DebugLogger.Log("[ToastManager] Маршалируем в UI поток через SyncContext...");
+                    _syncContext.Post(_ => CreateAndShowToast(notification), null);
+                }
+                else
+                {
+                    // Уже в UI потоке
+                    CreateAndShowToast(notification);
+                }
             }
             catch (Exception ex)
             {
@@ -135,7 +165,7 @@ namespace IPS_Notif.UI.Toast
         {
             var toast = new ToastForm(notification, _durationSeconds);
 
-            toast.OnClick += (item) =>
+            toast.NotificationClicked += (item) =>
             {
                 OnNotificationClick?.Invoke(item);
             };
@@ -260,6 +290,17 @@ namespace IPS_Notif.UI.Toast
                 }
                 _activeToasts.Clear();
                 _queue.Clear();
+            }
+
+            // Освобождаем invoke control
+            if (_invokeControl != null && !_invokeControl.IsDisposed)
+            {
+                try
+                {
+                    _invokeControl.Dispose();
+                }
+                catch { }
+                _invokeControl = null;
             }
         }
     }

@@ -33,7 +33,7 @@ namespace IPS_Notif.UI.Toast
         /// <summary>
         /// Событие клика по уведомлению
         /// </summary>
-        public event Action<NotificationItem> OnClick;
+        public event Action<NotificationItem> NotificationClicked;
 
         /// <summary>
         /// Событие закрытия
@@ -263,7 +263,7 @@ namespace IPS_Notif.UI.Toast
             if (e.Button == MouseButtons.Left)
             {
                 DebugLogger.Log($"[ToastForm] Клик по уведомлению: {Notification.Subject}");
-                OnClick?.Invoke(Notification);
+                NotificationClicked?.Invoke(Notification);
                 CloseWithAnimation();
             }
         }

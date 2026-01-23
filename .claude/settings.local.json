@@ -13,7 +13,9 @@
       "Bash(grep:*)",
       "Bash(git revert:*)",
       "Bash(\"/c/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/MSBuild.exe\" IPS-Notif.csproj -p:Configuration=Release -verbosity:minimal)",
-      "Bash(dir /s /b \"C:\\\\latemas\\\\projects\\\\IPS-Notif\\\\Lib\\\\workflow.client\\\\*wfConsts*\")"
+      "Bash(dir /s /b \"C:\\\\latemas\\\\projects\\\\IPS-Notif\\\\Lib\\\\workflow.client\\\\*wfConsts*\")",
+      "Bash(\"C:\\\\Program Files\\\\Microsoft Visual Studio\\\\2022\\\\Community\\\\MSBuild\\\\Current\\\\Bin\\\\MSBuild.exe\" IPS-Notif.csproj /p:Configuration=Release /v:minimal)",
+      "Bash(\"C:\\\\Program Files\\\\Microsoft Visual Studio\\\\2022\\\\Community\\\\MSBuild\\\\Current\\\\Bin\\\\MSBuild.exe\" \"C:\\\\latemas\\\\projects\\\\IPS-Notif\\\\IPS-Notif.csproj\" -p:Configuration=Release -v:minimal)"
     ]
   }
 }
