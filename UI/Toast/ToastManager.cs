@@ -77,8 +77,12 @@ namespace IPS_Notif.UI.Toast
         /// </summary>
         public void Show(NotificationItem notification)
         {
-            DebugLogger.Log($"[ToastManager] Show вызван: {notification?.Subject ?? "null"}");
+            // ВРЕМЕННО ОТКЛЮЧЕНО: Toast окна вызывают конфликт с IPS WPF/WinForms interop
+            // TODO: Найти безопасный способ показа Toast в среде IPS
+            DebugLogger.Log($"[ToastManager] Show вызван (ОТКЛЮЧЕНО): {notification?.Subject ?? "null"}");
+            return;
 
+            /*
             if (!_enabled || notification == null)
             {
                 DebugLogger.Log($"[ToastManager] Уведомление пропущено (enabled={_enabled}, notification={notification != null})");
@@ -112,6 +116,7 @@ namespace IPS_Notif.UI.Toast
             {
                 DebugLogger.LogError("[ToastManager] Ошибка показа уведомления", ex);
             }
+            */
         }
 
         /// <summary>
