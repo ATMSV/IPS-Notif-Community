@@ -79,6 +79,7 @@ namespace IPS_Notif.UI.Toast
                 Location = new Point(0, 0),
                 Size = new Size(4, Height)
             };
+            _accentBar.MouseClick += ToastForm_MouseClick;
             Controls.Add(_accentBar);
 
             // Кнопка закрытия
@@ -153,16 +154,8 @@ namespace IPS_Notif.UI.Toast
 
         private void SetupTimers()
         {
-            // Таймер автозакрытия
-            _autoCloseTimer = new Timer
-            {
-                Interval = _durationMs
-            };
-            _autoCloseTimer.Tick += (s, e) =>
-            {
-                _autoCloseTimer.Stop();
-                CloseWithAnimation();
-            };
+            // Таймер автозакрытия ОТКЛЮЧЁН - Toast закрывается только по клику
+            _autoCloseTimer = new Timer();
 
             // Таймер анимации
             _fadeTimer = new Timer
@@ -209,7 +202,7 @@ namespace IPS_Notif.UI.Toast
                 {
                     _opacity = 1;
                     _fadeTimer.Stop();
-                    _autoCloseTimer.Start(); // Запускаем таймер автозакрытия
+                    // Автозакрытие отключено - Toast закрывается только по клику
                 }
             }
 
@@ -239,23 +232,14 @@ namespace IPS_Notif.UI.Toast
 
         private void ToastForm_MouseEnter(object sender, EventArgs e)
         {
-            // Останавливаем автозакрытие при наведении
-            _autoCloseTimer.Stop();
-            BackColor = Color.FromArgb(55, 55, 58); // Чуть светлее при наведении
+            // Подсветка при наведении
+            BackColor = Color.FromArgb(55, 55, 58);
         }
 
         private void ToastForm_MouseLeave(object sender, EventArgs e)
         {
-            // Возобновляем автозакрытие
+            // Убираем подсветку
             BackColor = Color.FromArgb(45, 45, 48);
-
-            // Проверяем, что мышь действительно покинула форму (не ушла на дочерний контрол)
-            Point cursorPos = PointToClient(Cursor.Position);
-            if (!ClientRectangle.Contains(cursorPos))
-            {
-                _autoCloseTimer.Interval = 2000; // Короткая задержка после ухода мыши
-                _autoCloseTimer.Start();
-            }
         }
 
         private void ToastForm_MouseClick(object sender, MouseEventArgs e)
