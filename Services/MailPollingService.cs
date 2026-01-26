@@ -260,6 +260,46 @@ namespace IPS_Notif.Services
                     DebugLogger.Log($"  Тип: {type.FullName}");
                 }
             }
+
+            // Исследуем CheckMailService
+            var checkMailServiceType = assembly.GetType("Intermech.Workflow.Client.CheckMailService");
+            if (checkMailServiceType != null)
+            {
+                DebugLogger.Log("[MailPollingService] === CheckMailService найден! ===");
+                LogTypeMethods(checkMailServiceType, "CheckMailService");
+                LogTypeProperties(checkMailServiceType, "CheckMailService");
+                LogTypeEvents(checkMailServiceType, "CheckMailService");
+            }
+
+            // Исследуем ICheckMailService
+            var iCheckMailServiceType = assembly.GetType("Intermech.Workflow.Client.ICheckMailService");
+            if (iCheckMailServiceType != null)
+            {
+                DebugLogger.Log("[MailPollingService] === ICheckMailService найден! ===");
+                LogTypeMethods(iCheckMailServiceType, "ICheckMailService");
+                LogTypeProperties(iCheckMailServiceType, "ICheckMailService");
+                LogTypeEvents(iCheckMailServiceType, "ICheckMailService");
+            }
+
+            // Исследуем MailBoxNode
+            var mailBoxNodeType = assembly.GetType("Intermech.Workflow.Client.MailBoxNode");
+            if (mailBoxNodeType != null)
+            {
+                DebugLogger.Log("[MailPollingService] === MailBoxNode ===");
+                LogTypeMethods(mailBoxNodeType, "MailBoxNode");
+                LogTypeProperties(mailBoxNodeType, "MailBoxNode");
+                LogTypeEvents(mailBoxNodeType, "MailBoxNode");
+            }
+
+            // Исследуем InboxNode
+            var inboxNodeType = assembly.GetType("Intermech.Workflow.Client.InboxNode");
+            if (inboxNodeType != null)
+            {
+                DebugLogger.Log("[MailPollingService] === InboxNode ===");
+                LogTypeMethods(inboxNodeType, "InboxNode");
+                LogTypeProperties(inboxNodeType, "InboxNode");
+                LogTypeEvents(inboxNodeType, "InboxNode");
+            }
         }
 
         /// <summary>
