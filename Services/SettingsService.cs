@@ -19,6 +19,25 @@ namespace IPS_Notif.Services
     }
 
     /// <summary>
+    /// Выбор монитора для отображения Toast
+    /// </summary>
+    public enum MonitorSelection
+    {
+        /// <summary>Основной монитор</summary>
+        Primary = 0,
+        /// <summary>Монитор с курсором мыши</summary>
+        WithCursor = 1,
+        /// <summary>Монитор 1</summary>
+        Monitor1 = 2,
+        /// <summary>Монитор 2</summary>
+        Monitor2 = 3,
+        /// <summary>Монитор 3</summary>
+        Monitor3 = 4,
+        /// <summary>Монитор 4</summary>
+        Monitor4 = 5
+    }
+
+    /// <summary>
     /// Сервис настроек модуля
     /// </summary>
     public class SettingsService
@@ -208,6 +227,22 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Выбор монитора для отображения Toast
+        /// </summary>
+        public MonitorSelection TargetMonitor
+        {
+            get => _settings.TargetMonitor;
+            set
+            {
+                if (_settings.TargetMonitor != value)
+                {
+                    _settings.TargetMonitor = value;
+                    Save();
+                }
+            }
+        }
+
+        /// <summary>
         /// Загрузить настройки
         /// </summary>
         private void Load()
@@ -312,5 +347,8 @@ namespace IPS_Notif.Services
 
         [DataMember]
         public bool AutoCloseToast { get; set; } = false; // По умолчанию закрывается только по клику
+
+        [DataMember]
+        public MonitorSelection TargetMonitor { get; set; } = MonitorSelection.Primary;
     }
 }

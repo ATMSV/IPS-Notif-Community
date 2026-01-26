@@ -19,6 +19,7 @@ namespace IPS_Notif.UI.Settings
         private CheckBox _chkAutoClose;
         private NumericUpDown _numDuration;
         private ComboBox _cmbPosition;
+        private ComboBox _cmbMonitor;
         private NumericUpDown _numPollingInterval;
         private NumericUpDown _numMaxToasts;
         private CheckBox _chkDebugLogging;
@@ -41,7 +42,7 @@ namespace IPS_Notif.UI.Settings
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(420, 400);
+            Size = new Size(420, 440);
             BackColor = Color.FromArgb(240, 240, 240);
             Font = new Font("Segoe UI", 9);
         }
@@ -56,7 +57,7 @@ namespace IPS_Notif.UI.Settings
             {
                 Text = "Уведомления",
                 Location = new Point(10, y),
-                Size = new Size(385, 140)
+                Size = new Size(385, 175)
             };
             Controls.Add(grpNotifications);
 
@@ -139,8 +140,27 @@ namespace IPS_Notif.UI.Settings
             });
             _cmbPosition.SelectedIndex = 0;
             grpNotifications.Controls.Add(_cmbPosition);
+            gy += rowHeight;
 
-            y += 150;
+            // Выбор монитора
+            var lblMonitor = new Label
+            {
+                Text = "Монитор:",
+                Location = new Point(15, gy + 3),
+                Size = new Size(140, 20)
+            };
+            grpNotifications.Controls.Add(lblMonitor);
+
+            _cmbMonitor = new ComboBox
+            {
+                Location = new Point(180, gy),
+                Size = new Size(180, 24),
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            PopulateMonitorComboBox();
+            grpNotifications.Controls.Add(_cmbMonitor);
+
+            y += 185;
 
             // === Группа: Проверка почты ===
             var grpPolling = new GroupBox
@@ -260,6 +280,25 @@ namespace IPS_Notif.UI.Settings
             _numDuration.Enabled = _chkAutoClose.Checked;
         }
 
+        private void PopulateMonitorComboBox()
+        {
+            _cmbMonitor.Items.Clear();
+            _cmbMonitor.Items.Add("Основной монитор");
+            _cmbMonitor.Items.Add("Монитор с курсором");
+
+            // Добавляем конкретные мониторы
+            var screens = Screen.AllScreens;
+            for (int i = 0; i < screens.Length && i < 4; i++)
+            {
+                var screen = screens[i];
+                string name = screen.Primary ? $"Монитор {i + 1} (основной)" : $"Монитор {i + 1}";
+                name += $" [{screen.Bounds.Width}x{screen.Bounds.Height}]";
+                _cmbMonitor.Items.Add(name);
+            }
+
+            _cmbMonitor.SelectedIndex = 0;
+        }
+
         private void LoadSettings()
         {
             _chkToastEnabled.Checked = _settings.ToastEnabled;
@@ -271,6 +310,17 @@ namespace IPS_Notif.UI.Settings
             _numPollingInterval.Value = _settings.PollingIntervalSeconds;
             _numMaxToasts.Value = _settings.MaxToastCount;
             _chkDebugLogging.Checked = _settings.DebugLoggingEnabled;
+
+            // Монитор
+            int monitorIndex = (int)_settings.TargetMonitor;
+            if (monitorIndex >= 0 && monitorIndex < _cmbMonitor.Items.Count)
+            {
+                _cmbMonitor.SelectedIndex = monitorIndex;
+            }
+            else
+            {
+                _cmbMonitor.SelectedIndex = 0;
+            }
         }
 
         private void BtnSave_Click(object sender, EventArgs e)
@@ -282,6 +332,7 @@ namespace IPS_Notif.UI.Settings
                 _settings.AutoCloseToast = _chkAutoClose.Checked;
                 _settings.ToastDurationSeconds = (int)_numDuration.Value;
                 _settings.ToastPosition = (ToastPosition)_cmbPosition.SelectedIndex;
+                _settings.TargetMonitor = (MonitorSelection)_cmbMonitor.SelectedIndex;
                 _settings.PollingIntervalSeconds = (int)_numPollingInterval.Value;
                 _settings.MaxToastCount = (int)_numMaxToasts.Value;
                 _settings.DebugLoggingEnabled = _chkDebugLogging.Checked;

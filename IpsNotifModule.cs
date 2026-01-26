@@ -118,7 +118,8 @@ namespace IPS_Notif
                     durationSeconds: settings?.ToastDurationSeconds ?? 5,
                     soundEnabled: settings?.SoundEnabled ?? true,
                     position: settings?.ToastPosition ?? ToastPosition.BottomRight,
-                    autoClose: settings?.AutoCloseToast ?? false);
+                    autoClose: settings?.AutoCloseToast ?? false,
+                    targetMonitor: settings?.TargetMonitor ?? MonitorSelection.Primary);
 
                 // Подписка на клик по Toast
                 ToastManager.Instance.OnNotificationClick += OnToastClicked;
@@ -432,7 +433,8 @@ namespace IPS_Notif
                 durationSeconds: settings.ToastDurationSeconds,
                 soundEnabled: settings.SoundEnabled,
                 position: settings.ToastPosition,
-                autoClose: settings.AutoCloseToast);
+                autoClose: settings.AutoCloseToast,
+                targetMonitor: settings.TargetMonitor);
 
             // Обновляем интервал polling
             var polling = ServiceProviderManager.MailPollingService;

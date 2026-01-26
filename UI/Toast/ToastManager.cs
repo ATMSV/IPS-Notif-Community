@@ -28,6 +28,7 @@ namespace IPS_Notif.UI.Toast
         private bool _soundEnabled = true;
         private bool _enabled = true;
         private ToastPosition _position = ToastPosition.BottomRight;
+        private MonitorSelection _targetMonitor = MonitorSelection.Primary;
 
         // Для маршалирования в UI поток
         private SynchronizationContext _syncContext;
@@ -75,13 +76,15 @@ namespace IPS_Notif.UI.Toast
         /// Настроить менеджер
         /// </summary>
         public void Configure(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
-            ToastPosition position = ToastPosition.BottomRight, bool autoClose = false)
+            ToastPosition position = ToastPosition.BottomRight, bool autoClose = false,
+            MonitorSelection targetMonitor = MonitorSelection.Primary)
         {
             _enabled = enabled;
             _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
             _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
             _soundEnabled = soundEnabled;
             _position = position;
+            _targetMonitor = targetMonitor;
 
             // Захватываем контекст синхронизации UI потока
             _syncContext = SynchronizationContext.Current;
@@ -93,7 +96,7 @@ namespace IPS_Notif.UI.Toast
                 _invokeControl.CreateControl(); // Создаём Handle
             }
 
-            DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, sound={soundEnabled}, position={position}");
+            DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, sound={soundEnabled}, position={position}, monitor={targetMonitor}");
             DebugLogger.Log($"[ToastManager] SyncContext: {_syncContext?.GetType().Name ?? "null"}, InvokeControl.IsHandleCreated: {_invokeControl?.IsHandleCreated}");
         }
 
@@ -101,15 +104,16 @@ namespace IPS_Notif.UI.Toast
         /// Обновить настройки (без пересоздания контрола)
         /// </summary>
         public void UpdateSettings(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
-            ToastPosition position, bool autoClose)
+            ToastPosition position, bool autoClose, MonitorSelection targetMonitor = MonitorSelection.Primary)
         {
             _enabled = enabled;
             _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
             _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
             _soundEnabled = soundEnabled;
             _position = position;
+            _targetMonitor = targetMonitor;
 
-            DebugLogger.Log($"[ToastManager] Settings updated: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, position={position}");
+            DebugLogger.Log($"[ToastManager] Settings updated: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, position={position}, monitor={targetMonitor}");
         }
 
         /// <summary>
@@ -240,13 +244,47 @@ namespace IPS_Notif.UI.Toast
         }
 
         /// <summary>
+        /// Получить целевой монитор для отображения Toast
+        /// </summary>
+        private Screen GetTargetScreen()
+        {
+            var screens = Screen.AllScreens;
+
+            switch (_targetMonitor)
+            {
+                case MonitorSelection.Primary:
+                    return Screen.PrimaryScreen;
+
+                case MonitorSelection.WithCursor:
+                    // Монитор, где находится курсор мыши
+                    return Screen.FromPoint(Cursor.Position);
+
+                case MonitorSelection.Monitor1:
+                    return screens.Length > 0 ? screens[0] : Screen.PrimaryScreen;
+
+                case MonitorSelection.Monitor2:
+                    return screens.Length > 1 ? screens[1] : Screen.PrimaryScreen;
+
+                case MonitorSelection.Monitor3:
+                    return screens.Length > 2 ? screens[2] : Screen.PrimaryScreen;
+
+                case MonitorSelection.Monitor4:
+                    return screens.Length > 3 ? screens[3] : Screen.PrimaryScreen;
+
+                default:
+                    return Screen.PrimaryScreen;
+            }
+        }
+
+        /// <summary>
         /// Позиционировать Toast
         /// </summary>
         private void PositionToast(ToastForm toast)
         {
             try
             {
-                var workArea = Screen.PrimaryScreen.WorkingArea;
+                var screen = GetTargetScreen();
+                var workArea = screen.WorkingArea;
                 int index;
 
                 lock (_lock)
@@ -271,7 +309,8 @@ namespace IPS_Notif.UI.Toast
         {
             try
             {
-                var workArea = Screen.PrimaryScreen.WorkingArea;
+                var screen = GetTargetScreen();
+                var workArea = screen.WorkingArea;
 
                 for (int i = 0; i < _activeToasts.Count; i++)
                 {
