@@ -183,6 +183,9 @@ namespace IPS_Notif.Services
                     {
                         DebugLogger.Log("[MailPollingService] Сборка Intermech.Workflow.Client найдена");
 
+                        // Логируем все типы связанные с Mail для исследования API
+                        LogMailRelatedTypes(assembly);
+
                         // Сначала ищем MailType enum
                         _mailTypeEnum = assembly.GetType("Intermech.Workflow.Client.MailType");
                         DebugLogger.Log($"[MailPollingService] MailType enum найден: {_mailTypeEnum != null}");
@@ -197,9 +200,32 @@ namespace IPS_Notif.Services
                         _mailViewType = assembly.GetType("Intermech.Workflow.Client.MailView");
                         DebugLogger.Log($"[MailPollingService] MailView найден: {_mailViewType != null}");
 
+                        if (_mailViewType != null)
+                        {
+                            // Логируем все методы MailView
+                            LogTypeMethods(_mailViewType, "MailView");
+                        }
+
+                        // Исследуем MailNode
+                        var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
+                        if (mailNodeType != null)
+                        {
+                            LogTypeMethods(mailNodeType, "MailNode");
+                            LogTypeProperties(mailNodeType, "MailNode");
+                            LogTypeEvents(mailNodeType, "MailNode");
+                        }
+
+                        // Исследуем InboxDescriptor
+                        var inboxDescType = assembly.GetType("Intermech.Workflow.Client.InboxDescriptor");
+                        if (inboxDescType != null)
+                        {
+                            LogTypeMethods(inboxDescType, "InboxDescriptor");
+                            LogTypeProperties(inboxDescType, "InboxDescriptor");
+                        }
+
+                        // Пробуем найти CountMail
                         if (_mailViewType != null && _mailTypeEnum != null)
                         {
-                            // Метод internal static long CountMail(MailType Type, bool countRead, bool countUnread)
                             _countMailMethod = _mailViewType.GetMethod("CountMail",
                                 BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
                                 null,
@@ -207,37 +233,8 @@ namespace IPS_Notif.Services
                                 null);
 
                             DebugLogger.Log($"[MailPollingService] CountMail(MailType,bool,bool) найден: {_countMailMethod != null}");
-
-                            // Если не нашли - пробуем перегрузку с 4 параметрами
-                            if (_countMailMethod == null)
-                            {
-                                // Ищем ProcessPriority enum
-                                var processPriorityEnum = assembly.GetType("Intermech.Workflow.Client.ProcessPriority");
-                                if (processPriorityEnum != null)
-                                {
-                                    _countMailMethod = _mailViewType.GetMethod("CountMail",
-                                        BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
-                                        null,
-                                        new Type[] { _mailTypeEnum, typeof(bool), typeof(bool), processPriorityEnum },
-                                        null);
-                                    DebugLogger.Log($"[MailPollingService] CountMail(MailType,bool,bool,ProcessPriority) найден: {_countMailMethod != null}");
-                                }
-                            }
-
-                            // Логируем все методы CountMail для отладки
-                            if (_countMailMethod == null)
-                            {
-                                var methods = _mailViewType.GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
-                                foreach (var m in methods)
-                                {
-                                    if (m.Name == "CountMail")
-                                    {
-                                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => p.ParameterType.Name));
-                                        DebugLogger.Log($"[MailPollingService] Найден CountMail({pars})");
-                                    }
-                                }
-                            }
                         }
+
                         break;
                     }
                 }
@@ -247,6 +244,73 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[MailPollingService] Ошибка инициализации рефлексии", ex);
+            }
+        }
+
+        /// <summary>
+        /// Логирование всех типов связанных с Mail
+        /// </summary>
+        private void LogMailRelatedTypes(Assembly assembly)
+        {
+            DebugLogger.Log("[MailPollingService] === Типы связанные с Mail ===");
+            foreach (var type in assembly.GetTypes())
+            {
+                if (type.Name.Contains("Mail") || type.Name.Contains("Inbox") || type.Name.Contains("Notification"))
+                {
+                    DebugLogger.Log($"  Тип: {type.FullName}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Логирование методов типа
+        /// </summary>
+        private void LogTypeMethods(Type type, string typeName)
+        {
+            DebugLogger.Log($"[MailPollingService] === Методы {typeName} ===");
+            var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var m in methods)
+            {
+                if (m.DeclaringType == type) // Только собственные методы
+                {
+                    var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                    var staticMod = m.IsStatic ? "static " : "";
+                    DebugLogger.Log($"  {staticMod}{m.ReturnType.Name} {m.Name}({pars})");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Логирование свойств типа
+        /// </summary>
+        private void LogTypeProperties(Type type, string typeName)
+        {
+            DebugLogger.Log($"[MailPollingService] === Свойства {typeName} ===");
+            var props = type.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var p in props)
+            {
+                if (p.DeclaringType == type)
+                {
+                    var staticMod = p.GetMethod?.IsStatic == true ? "static " : "";
+                    DebugLogger.Log($"  {staticMod}{p.PropertyType.Name} {p.Name}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Логирование событий типа
+        /// </summary>
+        private void LogTypeEvents(Type type, string typeName)
+        {
+            DebugLogger.Log($"[MailPollingService] === События {typeName} ===");
+            var events = type.GetEvents(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var e in events)
+            {
+                if (e.DeclaringType == type)
+                {
+                    var staticMod = e.AddMethod?.IsStatic == true ? "static " : "";
+                    DebugLogger.Log($"  {staticMod}event {e.EventHandlerType?.Name} {e.Name}");
+                }
             }
         }
 
