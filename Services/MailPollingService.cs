@@ -26,6 +26,10 @@ namespace IPS_Notif.Services
         private object _mailTypeInbox; // MailType.Inbox enum value
         private bool _reflectionInitialized;
 
+        // CheckMailService для принудительного обновления счётчика
+        private object _checkMailService;
+        private MethodInfo _countUnreadMailMethod;
+
         /// <summary>
         /// Событие при обнаружении новой почты
         /// </summary>
@@ -188,13 +192,48 @@ namespace IPS_Notif.Services
 
                         // Сначала ищем MailType enum
                         _mailTypeEnum = assembly.GetType("Intermech.Workflow.Client.MailType");
-                        DebugLogger.Log($"[MailPollingService] MailType enum найден: {_mailTypeEnum != null}");
+                        DebugLogger.Log($"[MailPollingService] MailType enum найден напрямую: {_mailTypeEnum != null}");
 
-                        if (_mailTypeEnum != null)
+                        // Если не найден напрямую, ищем через MailBoxNode.MailType property
+                        if (_mailTypeEnum == null)
                         {
-                            // Получаем значение MailType.Inbox (обычно = 0)
-                            _mailTypeInbox = Enum.GetValues(_mailTypeEnum).GetValue(0); // Inbox первый
-                            DebugLogger.Log($"[MailPollingService] MailType.Inbox = {_mailTypeInbox}");
+                            var mailBoxNodeType = assembly.GetType("Intermech.Workflow.Client.MailBoxNode");
+                            if (mailBoxNodeType != null)
+                            {
+                                var mailTypeProp = mailBoxNodeType.GetProperty("MailType");
+                                if (mailTypeProp != null)
+                                {
+                                    _mailTypeEnum = mailTypeProp.PropertyType;
+                                    DebugLogger.Log($"[MailPollingService] MailType enum найден через MailBoxNode: {_mailTypeEnum?.FullName}");
+                                }
+                            }
+                        }
+
+                        if (_mailTypeEnum != null && _mailTypeEnum.IsEnum)
+                        {
+                            // Получаем значение MailType.Inbox
+                            var values = Enum.GetValues(_mailTypeEnum);
+                            var names = Enum.GetNames(_mailTypeEnum);
+
+                            DebugLogger.Log($"[MailPollingService] MailType значения: {string.Join(", ", names)}");
+
+                            // Ищем Inbox
+                            for (int i = 0; i < names.Length; i++)
+                            {
+                                if (names[i].ToLower().Contains("inbox") || names[i].ToLower() == "in")
+                                {
+                                    _mailTypeInbox = values.GetValue(i);
+                                    DebugLogger.Log($"[MailPollingService] MailType.Inbox = {_mailTypeInbox}");
+                                    break;
+                                }
+                            }
+
+                            // Если не нашли Inbox, берём первое значение
+                            if (_mailTypeInbox == null && values.Length > 0)
+                            {
+                                _mailTypeInbox = values.GetValue(0);
+                                DebugLogger.Log($"[MailPollingService] MailType первое значение = {_mailTypeInbox}");
+                            }
                         }
 
                         _mailViewType = assembly.GetType("Intermech.Workflow.Client.MailView");
@@ -279,6 +318,9 @@ namespace IPS_Notif.Services
                 LogTypeMethods(iCheckMailServiceType, "ICheckMailService");
                 LogTypeProperties(iCheckMailServiceType, "ICheckMailService");
                 LogTypeEvents(iCheckMailServiceType, "ICheckMailService");
+
+                // Пробуем получить экземпляр CheckMailService через ServiceProvider
+                TryInitializeCheckMailService(iCheckMailServiceType, checkMailServiceType);
             }
 
             // Исследуем MailBoxNode
@@ -355,13 +397,147 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
+        /// Попытка инициализации CheckMailService для принудительного обновления счётчика
+        /// </summary>
+        private void TryInitializeCheckMailService(Type interfaceType, Type implementationType)
+        {
+            try
+            {
+                // Способ 1: Через ServiceProvider
+                var serviceProvider = ServiceProviderManager.ServiceProvider;
+                if (serviceProvider != null && interfaceType != null)
+                {
+                    _checkMailService = serviceProvider.GetService(interfaceType);
+                    if (_checkMailService != null)
+                    {
+                        DebugLogger.Log("[MailPollingService] CheckMailService получен через ServiceProvider");
+                    }
+                }
+
+                // Способ 2: Если не получилось через ServiceProvider, ищем синглтон
+                if (_checkMailService == null && implementationType != null)
+                {
+                    // Ищем статическое свойство Instance или Current
+                    var instanceProp = implementationType.GetProperty("Instance",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (instanceProp != null)
+                    {
+                        _checkMailService = instanceProp.GetValue(null);
+                        DebugLogger.Log("[MailPollingService] CheckMailService получен через Instance");
+                    }
+                    else
+                    {
+                        var currentProp = implementationType.GetProperty("Current",
+                            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (currentProp != null)
+                        {
+                            _checkMailService = currentProp.GetValue(null);
+                            DebugLogger.Log("[MailPollingService] CheckMailService получен через Current");
+                        }
+                    }
+                }
+
+                // Способ 3: Ищем статический экземпляр в полях
+                if (_checkMailService == null && implementationType != null)
+                {
+                    var fields = implementationType.GetFields(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                    foreach (var field in fields)
+                    {
+                        if (field.FieldType == implementationType ||
+                            (interfaceType != null && interfaceType.IsAssignableFrom(field.FieldType)))
+                        {
+                            _checkMailService = field.GetValue(null);
+                            if (_checkMailService != null)
+                            {
+                                DebugLogger.Log($"[MailPollingService] CheckMailService получен через поле {field.Name}");
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Получаем метод CountUnreadMail
+                if (_checkMailService != null)
+                {
+                    _countUnreadMailMethod = _checkMailService.GetType().GetMethod("CountUnreadMail",
+                        BindingFlags.Instance | BindingFlags.Public,
+                        null,
+                        new Type[] { typeof(bool) },
+                        null);
+
+                    if (_countUnreadMailMethod != null)
+                    {
+                        DebugLogger.Log("[MailPollingService] Метод CountUnreadMail(bool) найден!");
+                    }
+                    else
+                    {
+                        // Может быть без параметров?
+                        _countUnreadMailMethod = _checkMailService.GetType().GetMethod("CountUnreadMail",
+                            BindingFlags.Instance | BindingFlags.Public);
+                        if (_countUnreadMailMethod != null)
+                        {
+                            DebugLogger.Log($"[MailPollingService] Метод CountUnreadMail найден с параметрами: {string.Join(", ", Array.ConvertAll(_countUnreadMailMethod.GetParameters(), p => p.ParameterType.Name))}");
+                        }
+                    }
+                }
+                else
+                {
+                    DebugLogger.Log("[MailPollingService] CheckMailService не найден");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailPollingService] Ошибка инициализации CheckMailService", ex);
+            }
+        }
+
+        /// <summary>
+        /// Вызвать CheckMailService.CountUnreadMail для принудительного обновления кэша
+        /// </summary>
+        private void RefreshMailCount()
+        {
+            try
+            {
+                if (_checkMailService != null && _countUnreadMailMethod != null)
+                {
+                    var parameters = _countUnreadMailMethod.GetParameters();
+                    object result;
+
+                    if (parameters.Length == 1 && parameters[0].ParameterType == typeof(bool))
+                    {
+                        // CountUnreadMail(showForm: false) - не показывать форму
+                        result = _countUnreadMailMethod.Invoke(_checkMailService, new object[] { false });
+                    }
+                    else if (parameters.Length == 0)
+                    {
+                        result = _countUnreadMailMethod.Invoke(_checkMailService, null);
+                    }
+                    else
+                    {
+                        DebugLogger.Log($"[MailPollingService] Неизвестная сигнатура CountUnreadMail");
+                        return;
+                    }
+
+                    DebugLogger.Log($"[MailPollingService] CountUnreadMail вызван успешно");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailPollingService] Ошибка вызова CountUnreadMail", ex);
+            }
+        }
+
+        /// <summary>
         /// Получить количество непрочитанных сообщений
         /// </summary>
         private long GetUnreadCount()
         {
             try
             {
-                // Способ 1: Через рефлексию MailView.CountMail
+                // ВАЖНО: Сначала вызываем RefreshMailCount для принудительного обновления кэша!
+                RefreshMailCount();
+
+                // Способ 1: Через рефлексию MailView.CountMail (статический метод)
                 if (_countMailMethod != null && _mailTypeInbox != null)
                 {
                     // CountMail(MailType.Inbox, countRead: false, countUnread: true)
@@ -374,7 +550,7 @@ namespace IPS_Notif.Services
                     }
                 }
 
-                // Способ 2: Через InboxDescriptor.UnreadCount (если доступен)
+                // Способ 2: Через InboxDescriptor.UnreadCount (кэш уже обновлён)
                 var unreadCount = GetUnreadCountFromDescriptor();
                 if (unreadCount >= 0)
                 {
