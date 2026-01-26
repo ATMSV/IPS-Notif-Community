@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Intermech.Bars;
-using Intermech.Interfaces.Client;
 using Intermech.Interfaces.Plugins;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
@@ -14,13 +13,11 @@ namespace IPS_Notif
 {
     /// <summary>
     /// Entry Point модуля IPS-Notif
-    /// Реализует IPackage и ICommandTarget для интеграции с IPS PLM Client
+    /// Реализует IPackage для интеграции с IPS PLM Client
     /// </summary>
     [Guid("B7E3F4A1-2D5C-4E6F-8A9B-1C2D3E4F5A6B")]
-    public class IpsNotifModule : IPackage, ICommandTarget
+    public class IpsNotifModule : IPackage
     {
-        private const string COMMAND_NAME = "IpsNotif.Settings";
-        private ICommandState _commandState;
         private IServiceProvider _serviceProvider;
 
         /// <summary>
@@ -301,142 +298,68 @@ namespace IPS_Notif
             {
                 // Получаем BarManager
                 var barManager = _serviceProvider.GetService(typeof(BarManager)) as BarManager;
-                if (barManager == null)
+                if (barManager == null || barManager.MenuBar == null)
                 {
-                    DebugLogger.Log("[IpsNotifModule] BarManager не найден");
+                    DebugLogger.Log("[IpsNotifModule] BarManager или MenuBar не найден");
                     return;
                 }
 
-                // Получаем ICommandManager
-                var commandManager = _serviceProvider.GetService(typeof(ICommandManager)) as ICommandManager;
-                if (commandManager == null)
+                // Логируем все меню для отладки
+                DebugLogger.Log("[IpsNotifModule] Доступные меню:");
+                foreach (MenuBarItem menuItem in barManager.MenuBar.Items)
                 {
-                    DebugLogger.Log("[IpsNotifModule] ICommandManager не найден");
-                    return;
+                    DebugLogger.Log($"  - '{menuItem.Text}'");
                 }
 
-                // Ищем меню "Настройка" в MenuBar
-                ButtonItemBase settingsMenu = null;
-                if (barManager.MenuBar != null)
+                // Ищем меню "Настройка" (с учётом возможного & для мнемоники)
+                MenuBarItem targetMenu = null;
+                foreach (MenuBarItem item in barManager.MenuBar.Items)
                 {
-                    foreach (ButtonItemBase item in barManager.MenuBar.Items)
+                    // Проверяем разные варианты написания
+                    if (item.Text == "Настройка" || item.Text == "&Настройка" ||
+                        item.Text == "Настройки" || item.Text == "&Настройки" ||
+                        item.Text.Contains("Настрой"))
                     {
-                        DebugLogger.Log($"[IpsNotifModule] Меню: {item.Text}");
-                        if (item.Text == "Настройка" || item.Text == "Настройки")
+                        targetMenu = item;
+                        DebugLogger.Log($"[IpsNotifModule] Найдено меню 'Настройка': '{item.Text}'");
+                        break;
+                    }
+                }
+
+                // Если не нашли "Настройка", ищем "Модули"
+                if (targetMenu == null)
+                {
+                    DebugLogger.Log("[IpsNotifModule] Меню 'Настройка' не найдено, ищем 'Модули'...");
+                    foreach (MenuBarItem item in barManager.MenuBar.Items)
+                    {
+                        if (item.Text == "Модули" || item.Text == "&Модули")
                         {
-                            settingsMenu = item;
+                            targetMenu = item;
+                            DebugLogger.Log($"[IpsNotifModule] Найдено меню 'Модули': '{item.Text}'");
                             break;
                         }
                     }
                 }
 
-                if (settingsMenu == null)
-                {
-                    DebugLogger.Log("[IpsNotifModule] Меню 'Настройка' не найдено, ищем 'Модули'...");
-
-                    // Пробуем найти меню "Модули"
-                    if (barManager.MenuBar != null)
-                    {
-                        foreach (ButtonItemBase item in barManager.MenuBar.Items)
-                        {
-                            if (item.Text == "Модули")
-                            {
-                                settingsMenu = item;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (settingsMenu == null)
+                if (targetMenu == null)
                 {
                     DebugLogger.Log("[IpsNotifModule] Подходящее меню не найдено");
                     return;
                 }
 
-                // Создаём кнопку
-                var button = new ButtonItem
-                {
-                    CommandName = COMMAND_NAME,
-                    Text = "Настройки уведомлений"
-                };
-
-                // Регистрируем команду
-                _commandState = commandManager.Add(button);
+                // Создаём кнопку меню
+                var button = new MenuButtonItem("Настройки уведомлений (IPS-Notif)");
+                button.Click += (sender, e) => ShowSettingsDialog();
 
                 // Добавляем в меню
-                // Пробуем разные способы добавления
-                var itemsProperty = settingsMenu.GetType().GetProperty("Items");
-                if (itemsProperty != null)
-                {
-                    var items = itemsProperty.GetValue(settingsMenu);
-                    var addMethod = items?.GetType().GetMethod("Add", new[] { typeof(ButtonItemBase) });
-                    if (addMethod != null)
-                    {
-                        addMethod.Invoke(items, new object[] { button });
-                        DebugLogger.Log($"[IpsNotifModule] Кнопка добавлена в меню '{settingsMenu.Text}'");
-                    }
-                    else
-                    {
-                        // Пробуем Add с object
-                        addMethod = items?.GetType().GetMethod("Add", new[] { typeof(object) });
-                        if (addMethod != null)
-                        {
-                            addMethod.Invoke(items, new object[] { button });
-                            DebugLogger.Log($"[IpsNotifModule] Кнопка добавлена в меню '{settingsMenu.Text}' (object)");
-                        }
-                    }
-                }
-                else
-                {
-                    DebugLogger.Log($"[IpsNotifModule] Свойство Items не найдено у '{settingsMenu.Text}'");
-                }
+                targetMenu.Items.Add(button);
+                DebugLogger.Log($"[IpsNotifModule] Кнопка добавлена в меню '{targetMenu.Text}'");
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка регистрации меню", ex);
             }
         }
-
-        #region ICommandTarget Implementation
-
-        /// <summary>
-        /// Обработка команды (ICommandTarget)
-        /// </summary>
-        public bool Execute(ICommandState commandState)
-        {
-            try
-            {
-                if (commandState.CommandName == COMMAND_NAME)
-                {
-                    DebugLogger.Log("[IpsNotifModule] Выполнение команды настроек");
-                    ShowSettingsDialog();
-                    return true; // Команда обработана
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка выполнения команды", ex);
-            }
-            return false; // Команда не обработана
-        }
-
-        /// <summary>
-        /// Проверка состояния команды (ICommandTarget)
-        /// </summary>
-        public bool QueryStatus(ICommandState commandState)
-        {
-            if (commandState.CommandName == COMMAND_NAME)
-            {
-                // Команда всегда доступна
-                commandState.Enabled = true;
-                commandState.Visible = true;
-                return true;
-            }
-            return false;
-        }
-
-        #endregion
 
         /// <summary>
         /// Показать диалог настроек
