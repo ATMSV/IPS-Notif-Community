@@ -1,7 +1,7 @@
 using System;
 using System.Reflection;
 using System.Threading;
-using System.Windows;
+using System.Windows.Forms;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 
@@ -13,7 +13,7 @@ namespace IPS_Notif.Services
     /// </summary>
     public class MailPollingService : IDisposable
     {
-        private Timer _timer;
+        private System.Threading.Timer _timer;
         private long _lastUnreadCount = -1;
         private bool _isRunning;
         private int _intervalSeconds = 60; // По умолчанию 1 минута
@@ -29,6 +29,10 @@ namespace IPS_Notif.Services
         // CheckMailService для принудительного обновления счётчика
         private object _checkMailService;
         private MethodInfo _countUnreadMailMethod;
+
+        // Контрол для маршалирования в UI поток
+        private Control _invokeControl;
+        private SynchronizationContext _syncContext;
 
         /// <summary>
         /// Событие при обнаружении новой почты
@@ -77,15 +81,24 @@ namespace IPS_Notif.Services
             {
                 DebugLogger.Log($"[MailPollingService] Запуск с интервалом {_intervalSeconds} сек...");
 
+                // Захватываем UI контекст для маршалирования вызовов
+                _syncContext = SynchronizationContext.Current;
+                if (_invokeControl == null || _invokeControl.IsDisposed)
+                {
+                    _invokeControl = new Control();
+                    _invokeControl.CreateControl();
+                }
+                DebugLogger.Log($"[MailPollingService] UI контекст: {_syncContext?.GetType().Name ?? "null"}, InvokeControl: {_invokeControl?.IsHandleCreated}");
+
                 // Инициализируем рефлексию
                 InitializeReflection();
 
-                // Первая проверка сразу
-                _lastUnreadCount = GetUnreadCount();
+                // Первая проверка сразу (мы в UI потоке, можно вызывать напрямую)
+                _lastUnreadCount = GetUnreadCountInternal();
                 DebugLogger.Log($"[MailPollingService] Начальное количество непрочитанных: {_lastUnreadCount}");
 
                 // Запускаем таймер
-                _timer = new Timer(TimerCallback, null, _intervalSeconds * 1000, _intervalSeconds * 1000);
+                _timer = new System.Threading.Timer(TimerCallback, null, _intervalSeconds * 1000, _intervalSeconds * 1000);
                 _isRunning = true;
 
                 DebugLogger.Log("[MailPollingService] Запущен успешно");
@@ -109,6 +122,14 @@ namespace IPS_Notif.Services
                 _timer?.Dispose();
                 _timer = null;
                 _isRunning = false;
+
+                // Освобождаем invoke control
+                if (_invokeControl != null && !_invokeControl.IsDisposed)
+                {
+                    try { _invokeControl.Dispose(); } catch { }
+                    _invokeControl = null;
+                }
+
                 DebugLogger.Log("[MailPollingService] Остановлен");
             }
             catch (Exception ex)
@@ -126,7 +147,7 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
-        /// Callback таймера
+        /// Callback таймера (вызывается из фонового потока)
         /// </summary>
         private void TimerCallback(object state)
         {
@@ -136,6 +157,7 @@ namespace IPS_Notif.Services
                 {
                     DebugLogger.Log("[MailPollingService] Проверка почты...");
 
+                    // Получаем счётчик (маршалируя в UI поток если нужно)
                     long currentCount = GetUnreadCount();
                     DebugLogger.Log($"[MailPollingService] Непрочитанных: {currentCount} (было: {_lastUnreadCount})");
 
@@ -528,9 +550,52 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
-        /// Получить количество непрочитанных сообщений
+        /// Получить количество непрочитанных сообщений (с маршалированием в UI поток)
         /// </summary>
         private long GetUnreadCount()
+        {
+            try
+            {
+                // Если мы в UI потоке - вызываем напрямую
+                if (_invokeControl != null && _invokeControl.IsHandleCreated && !_invokeControl.InvokeRequired)
+                {
+                    return GetUnreadCountInternal();
+                }
+
+                // Если нужно маршалировать в UI поток
+                if (_invokeControl != null && _invokeControl.IsHandleCreated)
+                {
+                    long result = -1;
+                    try
+                    {
+                        _invokeControl.Invoke(new Action(() =>
+                        {
+                            result = GetUnreadCountInternal();
+                        }));
+                        return result;
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[MailPollingService] Ошибка Invoke: {ex.Message}");
+                        // Fallback - пробуем без RefreshMailCount
+                        return GetUnreadCountFromDescriptor();
+                    }
+                }
+
+                // Fallback - без маршалирования (может вызвать ошибку)
+                return GetUnreadCountFromDescriptor();
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailPollingService] Ошибка получения количества непрочитанных", ex);
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// Получить количество непрочитанных сообщений (внутренний метод, должен вызываться из UI потока)
+        /// </summary>
+        private long GetUnreadCountInternal()
         {
             try
             {
@@ -563,7 +628,7 @@ namespace IPS_Notif.Services
             }
             catch (Exception ex)
             {
-                DebugLogger.LogError("[MailPollingService] Ошибка получения количества непрочитанных", ex);
+                DebugLogger.LogError("[MailPollingService] Ошибка GetUnreadCountInternal", ex);
                 return -1;
             }
         }
