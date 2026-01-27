@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -35,9 +36,14 @@ namespace IPS_Notif.Services
         private SynchronizationContext _syncContext;
 
         /// <summary>
-        /// Событие при обнаружении новой почты
+        /// Событие при обнаружении новой почты (количество)
         /// </summary>
         public event Action<int> OnNewMailDetected;
+
+        /// <summary>
+        /// Событие при обнаружении новой почты (с информацией о письмах)
+        /// </summary>
+        public event Action<List<NotificationItem>> OnNewMailWithDetails;
 
         /// <summary>
         /// Событие при изменении количества непрочитанных
@@ -181,7 +187,25 @@ namespace IPS_Notif.Services
                         {
                             int newMessages = (int)(currentCount - Math.Max(0, oldCount));
                             DebugLogger.Log($"[MailPollingService] Обнаружено новых сообщений: {newMessages}");
-                            OnNewMailDetected?.Invoke(newMessages);
+
+                            // Пробуем получить информацию о письмах
+                            if (OnNewMailWithDetails != null)
+                            {
+                                var mailItems = GetRecentUnreadMails(newMessages);
+                                if (mailItems != null && mailItems.Count > 0)
+                                {
+                                    OnNewMailWithDetails.Invoke(mailItems);
+                                }
+                                else
+                                {
+                                    // Fallback - только количество
+                                    OnNewMailDetected?.Invoke(newMessages);
+                                }
+                            }
+                            else
+                            {
+                                OnNewMailDetected?.Invoke(newMessages);
+                            }
                         }
                     }
                 }
@@ -730,6 +754,75 @@ namespace IPS_Notif.Services
         public void Dispose()
         {
             Stop();
+        }
+
+        /// <summary>
+        /// Получить информацию о последних непрочитанных письмах
+        /// </summary>
+        private List<NotificationItem> GetRecentUnreadMails(int maxCount)
+        {
+            var result = new List<NotificationItem>();
+
+            try
+            {
+                DebugLogger.Log($"[MailPollingService] Получение информации о {maxCount} последних письмах...");
+
+                // Пробуем получить через InboxDescriptor или MailNode
+                result = GetMailItemsViaInboxDescriptor(maxCount);
+
+                if (result.Count == 0)
+                {
+                    DebugLogger.Log("[MailPollingService] Не удалось получить детали писем");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailPollingService] Ошибка получения списка писем", ex);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Получить письма через рефлексию MailNode/InboxDescriptor
+        /// </summary>
+        private List<NotificationItem> GetMailItemsViaInboxDescriptor(int maxCount)
+        {
+            var result = new List<NotificationItem>();
+
+            try
+            {
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (assembly.GetName().Name == "Intermech.Workflow.Client")
+                    {
+                        // Ищем MailNode.MailBoxes или способ получить список писем
+                        var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
+                        if (mailNodeType != null)
+                        {
+                            // Пробуем MailBoxes
+                            var mailBoxesProp = mailNodeType.GetProperty("MailBoxes",
+                                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+                            if (mailBoxesProp != null)
+                            {
+                                var mailBoxes = mailBoxesProp.GetValue(null);
+                                DebugLogger.Log($"[MailPollingService] MailBoxes: {mailBoxes?.GetType().Name ?? "null"}");
+
+                                // TODO: Исследовать структуру MailBoxes для получения писем
+                            }
+                        }
+
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[MailPollingService] Ошибка GetMailItemsViaInboxDescriptor: {ex.Message}");
+            }
+
+            return result;
         }
     }
 }

@@ -204,6 +204,7 @@ namespace IPS_Notif
 
                 // Подписываемся на события
                 polling.OnNewMailDetected += OnNewMailDetected;
+                polling.OnNewMailWithDetails += OnNewMailWithDetails;
                 polling.OnUnreadCountChanged += OnUnreadCountChanged;
 
                 // Запускаем с небольшой задержкой (после полной загрузки IPS)
@@ -228,7 +229,7 @@ namespace IPS_Notif
         }
 
         /// <summary>
-        /// Обработчик обнаружения новой почты
+        /// Обработчик обнаружения новой почты (только количество - fallback)
         /// </summary>
         private void OnNewMailDetected(int newCount)
         {
@@ -251,6 +252,34 @@ namespace IPS_Notif
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка показа уведомления о новой почте", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик обнаружения новой почты с деталями (тема, отправитель)
+        /// </summary>
+        private void OnNewMailWithDetails(System.Collections.Generic.List<NotificationItem> mailItems)
+        {
+            try
+            {
+                DebugLogger.Log($"[IpsNotifModule] Получено {mailItems.Count} писем с деталями");
+
+                foreach (var mail in mailItems)
+                {
+                    DebugLogger.Log($"[IpsNotifModule] Показываем: '{mail.Subject}' от '{mail.SenderName}'");
+
+                    // Формируем тело уведомления
+                    mail.Body = !string.IsNullOrEmpty(mail.SenderName)
+                        ? $"От: {mail.SenderName}"
+                        : "Новое сообщение";
+
+                    // WinForms - показываем Toast
+                    ToastManager.Instance.Show(mail);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка показа уведомлений с деталями", ex);
             }
         }
 
