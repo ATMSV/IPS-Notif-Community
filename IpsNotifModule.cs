@@ -207,6 +207,9 @@ namespace IPS_Notif
                 polling.OnNewMailWithDetails += OnNewMailWithDetails;
                 polling.OnUnreadCountChanged += OnUnreadCountChanged;
 
+                // ВАЖНО: Инициализируем UI контекст здесь (мы еще в UI потоке!)
+                polling.InitializeUIContext();
+
                 // Запускаем с небольшой задержкой (после полной загрузки IPS)
                 System.Threading.ThreadPool.QueueUserWorkItem(_ =>
                 {

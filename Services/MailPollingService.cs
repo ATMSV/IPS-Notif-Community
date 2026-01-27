@@ -73,6 +73,20 @@ namespace IPS_Notif.Services
         public long LastUnreadCount => _lastUnreadCount;
 
         /// <summary>
+        /// Инициализация UI контекста (вызывать из UI потока до Start!)
+        /// </summary>
+        public void InitializeUIContext()
+        {
+            _syncContext = SynchronizationContext.Current;
+            if (_invokeControl == null || _invokeControl.IsDisposed)
+            {
+                _invokeControl = new Control();
+                _invokeControl.CreateControl();
+            }
+            DebugLogger.Log($"[MailPollingService] UI контекст инициализирован: SyncContext={_syncContext?.GetType().Name ?? "null"}, InvokeControl={_invokeControl?.IsHandleCreated}");
+        }
+
+        /// <summary>
         /// Запустить polling
         /// </summary>
         public void Start()
@@ -87,10 +101,12 @@ namespace IPS_Notif.Services
             {
                 DebugLogger.Log($"[MailPollingService] Запуск с интервалом {_intervalSeconds} сек...");
 
-                // Захватываем UI контекст для маршалирования вызовов
-                _syncContext = SynchronizationContext.Current;
+                // Проверяем UI контекст (должен быть инициализирован через InitializeUIContext до Start)
                 if (_invokeControl == null || _invokeControl.IsDisposed)
                 {
+                    DebugLogger.Log("[MailPollingService] ВНИМАНИЕ: UI контекст не инициализирован! Вызовите InitializeUIContext() из UI потока до Start()");
+                    // Пробуем создать здесь (может не работать из фонового потока)
+                    _syncContext = SynchronizationContext.Current;
                     _invokeControl = new Control();
                     _invokeControl.CreateControl();
                 }
