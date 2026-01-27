@@ -115,6 +115,11 @@ namespace IPS_Notif.Services
                 // Инициализируем рефлексию
                 InitializeReflection();
 
+                // Исследуем API для получения деталей писем
+                DebugLogger.Log("[MailPollingService] === ИССЛЕДОВАНИЕ API ===");
+                GetMailItemsViaInboxDescriptor(5);
+                DebugLogger.Log("[MailPollingService] === КОНЕЦ ИССЛЕДОВАНИЯ ===");
+
                 // Первая проверка сразу (мы в UI потоке, можно вызывать напрямую)
                 _lastUnreadCount = GetUnreadCountInternal();
                 DebugLogger.Log($"[MailPollingService] Начальное количество непрочитанных: {_lastUnreadCount}");
@@ -812,21 +817,63 @@ namespace IPS_Notif.Services
                 {
                     if (assembly.GetName().Name == "Intermech.Workflow.Client")
                     {
-                        // Ищем MailNode.MailBoxes или способ получить список писем
+                        // Исследуем MailNode
                         var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
                         if (mailNodeType != null)
                         {
-                            // Пробуем MailBoxes
+                            // === MailBoxes ===
                             var mailBoxesProp = mailNodeType.GetProperty("MailBoxes",
                                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
 
                             if (mailBoxesProp != null)
                             {
                                 var mailBoxes = mailBoxesProp.GetValue(null);
-                                DebugLogger.Log($"[MailPollingService] MailBoxes: {mailBoxes?.GetType().Name ?? "null"}");
+                                DebugLogger.Log($"[API] MailBoxes тип: {mailBoxes?.GetType().FullName ?? "null"}");
 
-                                // TODO: Исследовать структуру MailBoxes для получения писем
+                                if (mailBoxes != null)
+                                {
+                                    ExploreObject(mailBoxes, "MailBoxes", 0);
+                                }
                             }
+
+                            // === InboxDescriptor ===
+                            var inboxDescProp = mailNodeType.GetProperty("InboxDescriptor",
+                                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+                            if (inboxDescProp != null)
+                            {
+                                var inboxDesc = inboxDescProp.GetValue(null);
+                                DebugLogger.Log($"[API] InboxDescriptor тип: {inboxDesc?.GetType().FullName ?? "null"}");
+
+                                if (inboxDesc != null)
+                                {
+                                    ExploreObject(inboxDesc, "InboxDescriptor", 0);
+                                }
+                            }
+                        }
+
+                        // === MailDescriptor ===
+                        var mailDescType = assembly.GetType("Intermech.Workflow.Client.MailDescriptor");
+                        if (mailDescType != null)
+                        {
+                            DebugLogger.Log($"[API] === MailDescriptor ===");
+                            LogTypeMembers(mailDescType, "MailDescriptor");
+                        }
+
+                        // === MailItemsView - может содержать данные писем ===
+                        var mailItemsViewType = assembly.GetType("Intermech.Workflow.Client.MailItemsView");
+                        if (mailItemsViewType != null)
+                        {
+                            DebugLogger.Log($"[API] === MailItemsView ===");
+                            LogTypeMembers(mailItemsViewType, "MailItemsView");
+                        }
+
+                        // === EmailInboxPart ===
+                        var emailInboxPartType = assembly.GetType("Intermech.Workflow.Client.EmailInboxPart");
+                        if (emailInboxPartType != null)
+                        {
+                            DebugLogger.Log($"[API] === EmailInboxPart ===");
+                            LogTypeMembers(emailInboxPartType, "EmailInboxPart");
                         }
 
                         break;
@@ -839,6 +886,111 @@ namespace IPS_Notif.Services
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Исследовать объект - вывести его свойства и значения
+        /// </summary>
+        private void ExploreObject(object obj, string name, int depth)
+        {
+            if (obj == null || depth > 2) return;
+
+            string indent = new string(' ', depth * 2);
+            var type = obj.GetType();
+
+            DebugLogger.Log($"{indent}[API] {name} ({type.Name}):");
+
+            // Свойства
+            foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            {
+                try
+                {
+                    var value = prop.GetValue(obj);
+                    string valueStr = value?.ToString() ?? "null";
+
+                    // Ограничиваем длину
+                    if (valueStr.Length > 100) valueStr = valueStr.Substring(0, 100) + "...";
+
+                    DebugLogger.Log($"{indent}  .{prop.Name} = {valueStr} ({prop.PropertyType.Name})");
+
+                    // Если это коллекция - показываем количество и первые элементы
+                    if (value is System.Collections.IEnumerable enumerable && !(value is string))
+                    {
+                        int count = 0;
+                        foreach (var item in enumerable)
+                        {
+                            if (count >= 3)
+                            {
+                                DebugLogger.Log($"{indent}    ... и ещё");
+                                break;
+                            }
+                            DebugLogger.Log($"{indent}    [{count}]: {item?.GetType().Name} = {item}");
+
+                            // Исследуем первый элемент глубже
+                            if (count == 0 && item != null && depth < 1)
+                            {
+                                ExploreObject(item, $"{prop.Name}[0]", depth + 1);
+                            }
+                            count++;
+                        }
+                        if (count == 0) DebugLogger.Log($"{indent}    (пусто)");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    DebugLogger.Log($"{indent}  .{prop.Name} = ОШИБКА: {ex.Message}");
+                }
+            }
+
+            // Поля (если есть важные)
+            foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (field.Name.StartsWith("_") || field.Name.Contains("mail") || field.Name.Contains("Mail") ||
+                    field.Name.Contains("item") || field.Name.Contains("Item"))
+                {
+                    try
+                    {
+                        var value = field.GetValue(obj);
+                        DebugLogger.Log($"{indent}  _{field.Name} = {value} ({field.FieldType.Name})");
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Логирование всех членов типа
+        /// </summary>
+        private void LogTypeMembers(Type type, string typeName)
+        {
+            // Конструкторы
+            var ctors = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var ctor in ctors)
+            {
+                var pars = string.Join(", ", Array.ConvertAll(ctor.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                DebugLogger.Log($"[API]   ctor({pars})");
+            }
+
+            // Свойства
+            foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (prop.DeclaringType == type)
+                {
+                    var staticMod = prop.GetMethod?.IsStatic == true ? "static " : "";
+                    DebugLogger.Log($"[API]   {staticMod}{prop.PropertyType.Name} {prop.Name} {{ get; set; }}");
+                }
+            }
+
+            // Методы (только объявленные в этом типе)
+            foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (method.DeclaringType == type && !method.Name.StartsWith("get_") && !method.Name.StartsWith("set_"))
+                {
+                    var pars = string.Join(", ", Array.ConvertAll(method.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                    var staticMod = method.IsStatic ? "static " : "";
+                    DebugLogger.Log($"[API]   {staticMod}{method.ReturnType.Name} {method.Name}({pars})");
+                }
+            }
         }
     }
 }
