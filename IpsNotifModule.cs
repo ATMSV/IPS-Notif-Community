@@ -136,7 +136,8 @@ namespace IPS_Notif
         }
 
         /// <summary>
-        /// Запуск слушателя уведомлений (ОТКЛЮЧЕН - вызывает конфликты с IPS)
+        /// Запуск слушателя уведомлений через INotificationService
+        /// Получает ID объектов напрямую при их создании
         /// </summary>
         private void StartNotificationListener()
         {
@@ -149,14 +150,53 @@ namespace IPS_Notif
                     return;
                 }
 
-                // Запуск (подписки на события IPS отключены внутри)
+                // ВАЖНО: Инициализируем UI контекст здесь (мы еще в UI потоке!)
+                listener.InitializeUIContext();
+
+                // Подписываемся на уведомления от NotificationListener
+                listener.OnNewNotification += OnNotificationListenerNewMail;
+                listener.OnNewNotifications += OnNotificationListenerNewMails;
+
+                // Запуск (теперь с реальной подпиской на INotificationService)
                 listener.Start(_serviceProvider);
 
-                DebugLogger.Log("[IpsNotifModule] NotificationListener запущен");
+                DebugLogger.Log("[IpsNotifModule] NotificationListener запущен с подпиской на INotificationService");
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка запуска NotificationListener", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик нового письма от NotificationListener (одиночное)
+        /// </summary>
+        private void OnNotificationListenerNewMail(NotificationItem notification)
+        {
+            try
+            {
+                DebugLogger.Log($"[IpsNotifModule] NotificationListener: новое письмо '{notification.Subject}'");
+                ToastManager.Instance.Show(notification);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка показа уведомления от NotificationListener", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработчик новых писем от NotificationListener (множественные)
+        /// </summary>
+        private void OnNotificationListenerNewMails(System.Collections.Generic.List<NotificationItem> notifications)
+        {
+            try
+            {
+                DebugLogger.Log($"[IpsNotifModule] NotificationListener: получено {notifications.Count} писем");
+                // Письма уже будут показаны через OnNewNotification, этот обработчик для логирования
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsNotifModule] Ошибка обработки списка уведомлений", ex);
             }
         }
 
