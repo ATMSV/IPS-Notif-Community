@@ -41,6 +41,10 @@ namespace IPS_Notif.Services
         private Control _invokeControl;
         private SynchronizationContext _syncContext;
 
+        // Хранение ID уже показанных писем (чтобы не показывать повторно)
+        private readonly HashSet<long> _shownMailIds = new HashSet<long>();
+        private const int MAX_SHOWN_IDS = 1000; // Максимум записей в кэше
+
         /// <summary>
         /// Событие при обнаружении новой почты (количество)
         /// </summary>
@@ -932,8 +936,9 @@ namespace IPS_Notif.Services
                     string senderCol = FindColumn(dt, "Отправитель", "Sender", "От");
                     string dateCol = FindColumn(dt, "Начато", "Дата", "Date", "CreatedDate");
                     string processCol = FindColumn(dt, "Процесс", "Process");
+                    string statusCol = FindColumn(dt, "Статус у получателя", "Статус", "Status");
 
-                    DebugLogger.Log($"[MailPollingService] Найденные колонки: ID='{objectIdCol}', Subject='{subjectCol}', Sender='{senderCol}', Process='{processCol}'");
+                    DebugLogger.Log($"[MailPollingService] Найденные колонки: ID='{objectIdCol}', Subject='{subjectCol}', Process='{processCol}', Status='{statusCol}'");
 
                     if (string.IsNullOrEmpty(objectIdCol))
                     {
@@ -946,14 +951,32 @@ namespace IPS_Notif.Services
                         return result;
                     }
 
-                    // Обрабатываем результаты (берём последние maxCount записей - они новее)
-                    int startIndex = Math.Max(0, dt.Rows.Count - maxCount);
-                    for (int i = dt.Rows.Count - 1; i >= startIndex && result.Count < maxCount; i--)
+                    // Сортируем по дате DESC (самые новые первые)
+                    DataRow[] sortedRows;
+                    if (!string.IsNullOrEmpty(dateCol) && dt.Columns.Contains(dateCol))
                     {
                         try
                         {
-                            var row = dt.Rows[i];
+                            sortedRows = dt.Select("", $"[{dateCol}] DESC");
+                            DebugLogger.Log($"[MailPollingService] Отсортировано по дате DESC");
+                        }
+                        catch
+                        {
+                            sortedRows = dt.Rows.Cast<DataRow>().ToArray();
+                        }
+                    }
+                    else
+                    {
+                        sortedRows = dt.Rows.Cast<DataRow>().Reverse().ToArray();
+                    }
 
+                    // Обрабатываем отсортированные результаты
+                    foreach (var row in sortedRows)
+                    {
+                        if (result.Count >= maxCount) break;
+
+                        try
+                        {
                             // Получаем ID объекта
                             long objectId = 0;
                             if (!string.IsNullOrEmpty(objectIdCol) && row[objectIdCol] != DBNull.Value)
@@ -962,6 +985,30 @@ namespace IPS_Notif.Services
                             }
 
                             if (objectId <= 0) continue;
+
+                            // Пропускаем уже показанные письма
+                            if (_shownMailIds.Contains(objectId))
+                            {
+                                continue;
+                            }
+
+                            // Проверяем статус - показываем только непрочитанные
+                            // Статус 0 или null обычно означает "непрочитано"
+                            if (!string.IsNullOrEmpty(statusCol) && dt.Columns.Contains(statusCol))
+                            {
+                                var statusValue = row[statusCol];
+                                if (statusValue != DBNull.Value)
+                                {
+                                    int status = 0;
+                                    try { status = Convert.ToInt32(statusValue); } catch { }
+
+                                    // Пропускаем прочитанные (статус != 0)
+                                    if (status != 0)
+                                    {
+                                        continue;
+                                    }
+                                }
+                            }
 
                             // Получаем тему напрямую из таблицы (быстрее чем GetObject)
                             string subject = "";
@@ -1023,7 +1070,17 @@ namespace IPS_Notif.Services
                             };
 
                             result.Add(item);
-                            DebugLogger.Log($"[MailPollingService] Письмо: '{subject}' | Процесс: '{processName}' | От: '{senderName}'");
+
+                            // Запоминаем ID чтобы не показывать повторно
+                            _shownMailIds.Add(objectId);
+
+                            // Очищаем кэш если слишком много записей
+                            if (_shownMailIds.Count > MAX_SHOWN_IDS)
+                            {
+                                _shownMailIds.Clear();
+                            }
+
+                            DebugLogger.Log($"[MailPollingService] НОВОЕ письмо ID={objectId}: '{subject}' | Процесс: '{processName}' | От: '{senderName}'");
                         }
                         catch (Exception ex)
                         {
@@ -1035,6 +1092,11 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[MailPollingService] Ошибка GetMailItemsViaDatabase", ex);
+            }
+
+            if (result.Count == 0)
+            {
+                DebugLogger.Log("[MailPollingService] Новых непрочитанных писем не найдено");
             }
 
             return result;
