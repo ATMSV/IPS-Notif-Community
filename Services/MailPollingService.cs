@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
+using Intermech.Interfaces;
+using Intermech.Interfaces.Client;
+using Intermech.Kernel.Search;
+using IPS_Notif.Constants;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
 
@@ -115,10 +121,8 @@ namespace IPS_Notif.Services
                 // Инициализируем рефлексию
                 InitializeReflection();
 
-                // Исследуем API для получения деталей писем
-                DebugLogger.Log("[MailPollingService] === ИССЛЕДОВАНИЕ API ===");
-                GetMailItemsViaInboxDescriptor(5);
-                DebugLogger.Log("[MailPollingService] === КОНЕЦ ИССЛЕДОВАНИЯ ===");
+                // Исследуем API (только для отладки)
+                ExploreMailApiOnce();
 
                 // Первая проверка сразу (мы в UI потоке, можно вызывать напрямую)
                 _lastUnreadCount = GetUnreadCountInternal();
@@ -788,12 +792,12 @@ namespace IPS_Notif.Services
             {
                 DebugLogger.Log($"[MailPollingService] Получение информации о {maxCount} последних письмах...");
 
-                // Пробуем получить через InboxDescriptor или MailNode
-                result = GetMailItemsViaInboxDescriptor(maxCount);
+                // Сначала пробуем через прямой запрос к БД (надёжнее)
+                result = GetMailItemsViaDatabase(maxCount);
 
                 if (result.Count == 0)
                 {
-                    DebugLogger.Log("[MailPollingService] Не удалось получить детали писем");
+                    DebugLogger.Log("[MailPollingService] Не удалось получить детали писем через БД");
                 }
             }
             catch (Exception ex)
@@ -805,192 +809,275 @@ namespace IPS_Notif.Services
         }
 
         /// <summary>
-        /// Получить письма через рефлексию MailNode/InboxDescriptor
+        /// Получить письма через прямой запрос к базе данных
+        /// Использует простой подход - получаем ID последних писем и читаем атрибуты
         /// </summary>
-        private List<NotificationItem> GetMailItemsViaInboxDescriptor(int maxCount)
+        private List<NotificationItem> GetMailItemsViaDatabase(int maxCount)
         {
             var result = new List<NotificationItem>();
 
             try
             {
-                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                using (var keeper = new SessionKeeper())
                 {
-                    if (assembly.GetName().Name == "Intermech.Workflow.Client")
+                    var session = keeper.Session;
+                    if (session == null)
                     {
-                        // Исследуем MailNode
-                        var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
-                        if (mailNodeType != null)
-                        {
-                            // === MailBoxes ===
-                            var mailBoxesProp = mailNodeType.GetProperty("MailBoxes",
-                                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                        DebugLogger.Log("[MailPollingService] Session = null");
+                        return result;
+                    }
 
-                            if (mailBoxesProp != null)
+                    long currentUserId = session.UserID;
+                    DebugLogger.Log($"[MailPollingService] Текущий пользователь ID: {currentUserId}");
+
+                    // Получаем ID типа "Почтовое сообщение"
+                    int mailTypeId = MetaDataHelper.GetObjectTypeID(new Guid(MailGuids.MAIL_TYPE));
+                    DebugLogger.Log($"[MailPollingService] Mail Type ID: {mailTypeId}");
+
+                    if (mailTypeId <= 0)
+                    {
+                        DebugLogger.Log("[MailPollingService] Не удалось получить ID типа почтового сообщения");
+                        return result;
+                    }
+
+                    // Получаем коллекцию объектов типа "Почтовое сообщение"
+                    var collection = session.GetObjectCollection(mailTypeId);
+                    if (collection == null)
+                    {
+                        DebugLogger.Log("[MailPollingService] Collection = null");
+                        return result;
+                    }
+
+                    // Получаем ID атрибута "Получатель" для фильтрации
+                    int recipientAttrId = MetaDataHelper.GetAttributeID(new Guid(MailGuids.ATTR_RECIPIENT));
+
+                    // Создаём простое условие: Получатель = текущий пользователь
+                    var conditions = new ConditionStructure[]
+                    {
+                        new ConditionStructure(
+                            recipientAttrId,           // ID атрибута "Получатель"
+                            (RelationalOperators)2,    // Equals = 2
+                            currentUserId,             // Значение = ID текущего пользователя
+                            (LogicalOperators)0,       // NONE = 0
+                            0,                         // Группировка
+                            false)                     // Не инвертировать
+                    };
+
+                    // Пробуем Select с условиями
+                    DebugLogger.Log($"[MailPollingService] Выполняем запрос с условиями...");
+                    DataTable dt = null;
+
+                    try
+                    {
+                        // Пробуем Select с минимальными параметрами
+                        var queryParams = new DBRecordSetParams(conditions, null, null, null);
+                        dt = collection.Select(queryParams);
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[MailPollingService] Select с параметрами ошибка: {ex.Message}");
+                        // Fallback - попробуем без условий
+                        try
+                        {
+                            dt = collection.Select(new DBRecordSetParams(null, null, null, null));
+                        }
+                        catch (Exception ex2)
+                        {
+                            DebugLogger.Log($"[MailPollingService] Select без параметров ошибка: {ex2.Message}");
+                        }
+                    }
+
+                    if (dt == null || dt.Rows.Count == 0)
+                    {
+                        DebugLogger.Log("[MailPollingService] Нет данных, пробуем через GetObject...");
+                        return GetMailItemsViaRecentIds(session, maxCount);
+                    }
+
+                    DebugLogger.Log($"[MailPollingService] Получено {dt.Rows.Count} записей");
+
+                    // Логируем структуру таблицы
+                    DebugLogger.Log($"[MailPollingService] Колонки: {string.Join(", ", dt.Columns.Cast<DataColumn>().Select(c => c.ColumnName))}");
+
+                    // Обрабатываем результаты
+                    int count = 0;
+                    foreach (DataRow row in dt.Rows)
+                    {
+                        if (count >= maxCount) break;
+
+                        try
+                        {
+                            long objectId = row["F_OBJECT_ID"] != DBNull.Value ? Convert.ToInt64(row["F_OBJECT_ID"]) : 0;
+                            if (objectId <= 0) continue;
+
+                            // Получаем детали письма через GetObject
+                            var mailItem = GetMailItemDetails(session, objectId);
+                            if (mailItem != null)
                             {
-                                var mailBoxes = mailBoxesProp.GetValue(null);
-                                DebugLogger.Log($"[API] MailBoxes тип: {mailBoxes?.GetType().FullName ?? "null"}");
-
-                                if (mailBoxes != null)
-                                {
-                                    ExploreObject(mailBoxes, "MailBoxes", 0);
-                                }
-                            }
-
-                            // === InboxDescriptor ===
-                            var inboxDescProp = mailNodeType.GetProperty("InboxDescriptor",
-                                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-
-                            if (inboxDescProp != null)
-                            {
-                                var inboxDesc = inboxDescProp.GetValue(null);
-                                DebugLogger.Log($"[API] InboxDescriptor тип: {inboxDesc?.GetType().FullName ?? "null"}");
-
-                                if (inboxDesc != null)
-                                {
-                                    ExploreObject(inboxDesc, "InboxDescriptor", 0);
-                                }
+                                result.Add(mailItem);
+                                count++;
                             }
                         }
-
-                        // === MailDescriptor ===
-                        var mailDescType = assembly.GetType("Intermech.Workflow.Client.MailDescriptor");
-                        if (mailDescType != null)
+                        catch (Exception ex)
                         {
-                            DebugLogger.Log($"[API] === MailDescriptor ===");
-                            LogTypeMembers(mailDescType, "MailDescriptor");
+                            DebugLogger.Log($"[MailPollingService] Ошибка обработки строки: {ex.Message}");
                         }
-
-                        // === MailItemsView - может содержать данные писем ===
-                        var mailItemsViewType = assembly.GetType("Intermech.Workflow.Client.MailItemsView");
-                        if (mailItemsViewType != null)
-                        {
-                            DebugLogger.Log($"[API] === MailItemsView ===");
-                            LogTypeMembers(mailItemsViewType, "MailItemsView");
-                        }
-
-                        // === EmailInboxPart ===
-                        var emailInboxPartType = assembly.GetType("Intermech.Workflow.Client.EmailInboxPart");
-                        if (emailInboxPartType != null)
-                        {
-                            DebugLogger.Log($"[API] === EmailInboxPart ===");
-                            LogTypeMembers(emailInboxPartType, "EmailInboxPart");
-                        }
-
-                        break;
                     }
                 }
             }
             catch (Exception ex)
             {
-                DebugLogger.Log($"[MailPollingService] Ошибка GetMailItemsViaInboxDescriptor: {ex.Message}");
+                DebugLogger.LogError("[MailPollingService] Ошибка GetMailItemsViaDatabase", ex);
             }
 
             return result;
         }
 
         /// <summary>
-        /// Исследовать объект - вывести его свойства и значения
+        /// Получить список писем через ID из кэша InboxDescriptor
         /// </summary>
-        private void ExploreObject(object obj, string name, int depth)
+        private List<NotificationItem> GetMailItemsViaRecentIds(IUserSession session, int maxCount)
         {
-            if (obj == null || depth > 2) return;
+            var result = new List<NotificationItem>();
 
-            string indent = new string(' ', depth * 2);
-            var type = obj.GetType();
-
-            DebugLogger.Log($"{indent}[API] {name} ({type.Name}):");
-
-            // Свойства
-            foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            try
             {
-                try
-                {
-                    var value = prop.GetValue(obj);
-                    string valueStr = value?.ToString() ?? "null";
+                // Пробуем получить ID последних писем через InboxDescriptor
+                DebugLogger.Log("[MailPollingService] Пытаемся получить ID через InboxDescriptor...");
 
-                    // Ограничиваем длину
-                    if (valueStr.Length > 100) valueStr = valueStr.Substring(0, 100) + "...";
-
-                    DebugLogger.Log($"{indent}  .{prop.Name} = {valueStr} ({prop.PropertyType.Name})");
-
-                    // Если это коллекция - показываем количество и первые элементы
-                    if (value is System.Collections.IEnumerable enumerable && !(value is string))
-                    {
-                        int count = 0;
-                        foreach (var item in enumerable)
-                        {
-                            if (count >= 3)
-                            {
-                                DebugLogger.Log($"{indent}    ... и ещё");
-                                break;
-                            }
-                            DebugLogger.Log($"{indent}    [{count}]: {item?.GetType().Name} = {item}");
-
-                            // Исследуем первый элемент глубже
-                            if (count == 0 && item != null && depth < 1)
-                            {
-                                ExploreObject(item, $"{prop.Name}[0]", depth + 1);
-                            }
-                            count++;
-                        }
-                        if (count == 0) DebugLogger.Log($"{indent}    (пусто)");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    DebugLogger.Log($"{indent}  .{prop.Name} = ОШИБКА: {ex.Message}");
-                }
+                // Этот метод пока не реализован полностью
+                // TODO: Исследовать как получить список ID писем из InboxDescriptor
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[MailPollingService] GetMailItemsViaRecentIds ошибка: {ex.Message}");
             }
 
-            // Поля (если есть важные)
-            foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+            return result;
+        }
+
+        /// <summary>
+        /// Получить детали одного письма по ID объекта
+        /// </summary>
+        private NotificationItem GetMailItemDetails(IUserSession session, long objectId)
+        {
+            try
             {
-                if (field.Name.StartsWith("_") || field.Name.Contains("mail") || field.Name.Contains("Mail") ||
-                    field.Name.Contains("item") || field.Name.Contains("Item"))
+                var mailObj = session.GetObject(objectId);
+                if (mailObj == null) return null;
+
+                // Читаем атрибуты письма
+                var subjectAttr = mailObj.GetAttributeByGuid(new Guid(MailGuids.ATTR_SUBJECT));
+                var senderAttr = mailObj.GetAttributeByGuid(new Guid(MailGuids.ATTR_SENDER));
+                var dateAttr = mailObj.GetAttributeByGuid(new Guid(MailGuids.ATTR_DATE));
+
+                string subject = subjectAttr?.AsString ?? "";
+                long senderId = 0;
+                if (senderAttr != null && senderAttr.Value != null)
                 {
-                    try
-                    {
-                        var value = field.GetValue(obj);
-                        DebugLogger.Log($"{indent}  _{field.Name} = {value} ({field.FieldType.Name})");
-                    }
-                    catch { }
+                    try { senderId = Convert.ToInt64(senderAttr.Value); } catch { }
                 }
+                DateTime createdDate = dateAttr?.AsDateTime ?? DateTime.Now;
+
+                // Получаем имя отправителя
+                string senderName = GetUserName(session, senderId);
+
+                var item = new NotificationItem
+                {
+                    ObjectId = objectId,
+                    Subject = string.IsNullOrEmpty(subject) ? "Новое сообщение" : subject,
+                    SenderName = senderName,
+                    CreatedDate = createdDate
+                };
+
+                DebugLogger.Log($"[MailPollingService] Письмо: '{subject}' от '{senderName}'");
+                return item;
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[MailPollingService] GetMailItemDetails ошибка: {ex.Message}");
+                return null;
             }
         }
 
         /// <summary>
-        /// Логирование всех членов типа
+        /// Получить имя пользователя по ID
         /// </summary>
-        private void LogTypeMembers(Type type, string typeName)
+        private string GetUserName(IUserSession session, long userId)
         {
-            // Конструкторы
-            var ctors = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            foreach (var ctor in ctors)
-            {
-                var pars = string.Join(", ", Array.ConvertAll(ctor.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
-                DebugLogger.Log($"[API]   ctor({pars})");
-            }
+            if (userId <= 0) return "";
 
-            // Свойства
-            foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            try
             {
-                if (prop.DeclaringType == type)
+                var userObj = session.GetObject(userId);
+                if (userObj != null)
                 {
-                    var staticMod = prop.GetMethod?.IsStatic == true ? "static " : "";
-                    DebugLogger.Log($"[API]   {staticMod}{prop.PropertyType.Name} {prop.Name} {{ get; set; }}");
+                    // Пробуем получить Caption
+                    string name = userObj.Caption;
+                    if (!string.IsNullOrEmpty(name))
+                        return name;
+
+                    // Пробуем атрибут наименования
+                    var nameAttr = userObj.GetAttributeByGuid(
+                        new Guid("cad00141-306c-11d8-b4e9-00304f19f545")); // ATTR_NAME
+                    if (nameAttr != null)
+                        return nameAttr.AsString ?? "";
                 }
             }
-
-            // Методы (только объявленные в этом типе)
-            foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            catch (Exception ex)
             {
-                if (method.DeclaringType == type && !method.Name.StartsWith("get_") && !method.Name.StartsWith("set_"))
+                DebugLogger.Log($"[MailPollingService] GetUserName ошибка: {ex.Message}");
+            }
+
+            return $"User #{userId}";
+        }
+
+        /// <summary>
+        /// Исследование API (для отладки) - вызывается только при первом запуске
+        /// </summary>
+        private void ExploreMailApiOnce()
+        {
+            try
+            {
+                DebugLogger.Log("[API] === Исследование доступных методов IDBObjectCollection ===");
+
+                using (var keeper = new SessionKeeper())
                 {
-                    var pars = string.Join(", ", Array.ConvertAll(method.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
-                    var staticMod = method.IsStatic ? "static " : "";
-                    DebugLogger.Log($"[API]   {staticMod}{method.ReturnType.Name} {method.Name}({pars})");
+                    var session = keeper.Session;
+                    if (session == null) return;
+
+                    int mailTypeId = MetaDataHelper.GetObjectTypeID(new Guid(MailGuids.MAIL_TYPE));
+                    if (mailTypeId <= 0) return;
+
+                    var collection = session.GetObjectCollection(mailTypeId);
+                    if (collection == null) return;
+
+                    var collType = collection.GetType();
+                    DebugLogger.Log($"[API] Collection type: {collType.FullName}");
+
+                    // Логируем методы
+                    foreach (var method in collType.GetMethods(BindingFlags.Instance | BindingFlags.Public))
+                    {
+                        if (method.DeclaringType == collType || method.Name == "Select")
+                        {
+                            var pars = string.Join(", ", Array.ConvertAll(method.GetParameters(), p => $"{p.ParameterType.Name}"));
+                            DebugLogger.Log($"[API]   {method.ReturnType.Name} {method.Name}({pars})");
+                        }
+                    }
+
+                    // Проверяем конструкторы DBRecordSetParams
+                    DebugLogger.Log("[API] === Конструкторы DBRecordSetParams ===");
+                    foreach (var ctor in typeof(DBRecordSetParams).GetConstructors())
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(ctor.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[API]   ctor({pars})");
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[API] Ошибка исследования: {ex.Message}");
             }
         }
+
     }
 }
