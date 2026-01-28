@@ -810,7 +810,7 @@ namespace IPS_Notif.Services
 
         /// <summary>
         /// Получить письма через прямой запрос к базе данных
-        /// Использует простой подход - получаем ID последних писем и читаем атрибуты
+        /// Запрашивает все типы объектов почты: Почтовое сообщение, Задача, Старт, Утверждение
         /// </summary>
         private List<NotificationItem> GetMailItemsViaDatabase(int maxCount)
         {
@@ -830,70 +830,97 @@ namespace IPS_Notif.Services
                     long currentUserId = session.UserID;
                     DebugLogger.Log($"[MailPollingService] Текущий пользователь ID: {currentUserId}");
 
-                    // Получаем ID типа "Почтовое сообщение"
-                    int mailTypeId = MetaDataHelper.GetObjectTypeID(new Guid(MailGuids.MAIL_TYPE));
-                    DebugLogger.Log($"[MailPollingService] Mail Type ID: {mailTypeId}");
-
-                    if (mailTypeId <= 0)
-                    {
-                        DebugLogger.Log("[MailPollingService] Не удалось получить ID типа почтового сообщения");
-                        return result;
-                    }
-
-                    // Получаем коллекцию объектов типа "Почтовое сообщение"
-                    var collection = session.GetObjectCollection(mailTypeId);
-                    if (collection == null)
-                    {
-                        DebugLogger.Log("[MailPollingService] Collection = null");
-                        return result;
-                    }
-
                     // Получаем ID атрибута "Получатель" для фильтрации
                     int recipientAttrId = MetaDataHelper.GetAttributeID(new Guid(MailGuids.ATTR_RECIPIENT));
 
-                    // Создаём простое условие: Получатель = текущий пользователь
-                    var conditions = new ConditionStructure[]
+                    // Запрашиваем все типы объектов почты
+                    var allMailTypes = new[]
                     {
-                        new ConditionStructure(
-                            recipientAttrId,           // ID атрибута "Получатель"
-                            (RelationalOperators)2,    // Equals = 2
-                            currentUserId,             // Значение = ID текущего пользователя
-                            (LogicalOperators)0,       // NONE = 0
-                            0,                         // Группировка
-                            false)                     // Не инвертировать
+                        (MailGuids.MAIL_TYPE, "Почтовое сообщение"),
+                        (MailGuids.TASK_TYPE, "Задача"),
+                        (MailGuids.START_TYPE, "Старт"),
+                        (MailGuids.APPROVAL_TYPE, "Утверждение")
                     };
 
-                    // Пробуем Select с условиями
-                    DebugLogger.Log($"[MailPollingService] Выполняем запрос с условиями...");
                     DataTable dt = null;
 
-                    try
+                    foreach (var (typeGuid, typeName) in allMailTypes)
                     {
-                        // Пробуем Select с минимальными параметрами
-                        var queryParams = new DBRecordSetParams(conditions, null, null, null);
-                        dt = collection.Select(queryParams);
-                    }
-                    catch (Exception ex)
-                    {
-                        DebugLogger.Log($"[MailPollingService] Select с параметрами ошибка: {ex.Message}");
-                        // Fallback - попробуем без условий
                         try
                         {
-                            dt = collection.Select(new DBRecordSetParams(null, null, null, null));
+                            int typeId = MetaDataHelper.GetObjectTypeID(new Guid(typeGuid));
+                            if (typeId <= 0)
+                            {
+                                DebugLogger.Log($"[MailPollingService] Тип '{typeName}' не найден");
+                                continue;
+                            }
+
+                            DebugLogger.Log($"[MailPollingService] Запрос типа '{typeName}' (ID: {typeId})...");
+
+                            var collection = session.GetObjectCollection(typeId);
+                            if (collection == null) continue;
+
+                            // Создаём условие: Получатель = текущий пользователь
+                            var conditions = new ConditionStructure[]
+                            {
+                                new ConditionStructure(
+                                    recipientAttrId,
+                                    (RelationalOperators)2,    // Equals
+                                    currentUserId,
+                                    (LogicalOperators)0,
+                                    0,
+                                    false)
+                            };
+
+                            try
+                            {
+                                var queryParams = new DBRecordSetParams(conditions, null, null, null);
+                                var typeDt = collection.Select(queryParams);
+
+                                if (typeDt != null && typeDt.Rows.Count > 0)
+                                {
+                                    DebugLogger.Log($"[MailPollingService] '{typeName}': получено {typeDt.Rows.Count} записей");
+
+                                    // Используем первую успешную таблицу
+                                    if (dt == null)
+                                    {
+                                        dt = typeDt;
+                                    }
+                                    else
+                                    {
+                                        // Объединяем таблицы если структура совпадает
+                                        try
+                                        {
+                                            foreach (DataRow row in typeDt.Rows)
+                                            {
+                                                dt.ImportRow(row);
+                                            }
+                                        }
+                                        catch
+                                        {
+                                            // Если структура разная - используем первую таблицу
+                                        }
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.Log($"[MailPollingService] Ошибка запроса '{typeName}': {ex.Message}");
+                            }
                         }
-                        catch (Exception ex2)
+                        catch (Exception ex)
                         {
-                            DebugLogger.Log($"[MailPollingService] Select без параметров ошибка: {ex2.Message}");
+                            DebugLogger.Log($"[MailPollingService] Ошибка обработки типа '{typeName}': {ex.Message}");
                         }
                     }
 
                     if (dt == null || dt.Rows.Count == 0)
                     {
-                        DebugLogger.Log("[MailPollingService] Нет данных, пробуем через GetObject...");
-                        return GetMailItemsViaRecentIds(session, maxCount);
+                        DebugLogger.Log("[MailPollingService] Нет данных ни по одному типу");
+                        return result;
                     }
 
-                    DebugLogger.Log($"[MailPollingService] Получено {dt.Rows.Count} записей");
+                    DebugLogger.Log($"[MailPollingService] Всего записей: {dt.Rows.Count}");
 
                     // Логируем структуру таблицы (только первые 5 колонок)
                     var colNames = dt.Columns.Cast<DataColumn>().Take(10).Select(c => c.ColumnName);

@@ -6,13 +6,39 @@ namespace IPS_Notif.Constants
     public static class MailGuids
     {
         // ============================================================
-        // ТИП ОБЪЕКТА
+        // ТИПЫ ОБЪЕКТОВ ПОЧТЫ
         // ============================================================
 
         /// <summary>
         /// GUID типа объекта "Почтовое сообщение"
         /// </summary>
         public const string MAIL_TYPE = "cad002bd-306c-11d8-b4e9-00304f19f545";
+
+        /// <summary>
+        /// GUID типа объекта "Задача"
+        /// </summary>
+        public const string TASK_TYPE = "cad002b5-306c-11d8-b4e9-00304f19f545";
+
+        /// <summary>
+        /// GUID типа объекта "Старт"
+        /// </summary>
+        public const string START_TYPE = "cad002b3-306c-11d8-b4e9-00304f19f545";
+
+        /// <summary>
+        /// GUID типа объекта "Утверждение"
+        /// </summary>
+        public const string APPROVAL_TYPE = "cad002b4-306c-11d8-b4e9-00304f19f545";
+
+        /// <summary>
+        /// Все типы объектов почты
+        /// </summary>
+        public static readonly string[] ALL_MAIL_TYPES = new[]
+        {
+            MAIL_TYPE,
+            TASK_TYPE,
+            START_TYPE,
+            APPROVAL_TYPE
+        };
 
         // ============================================================
         // АТРИБУТЫ ПОЧТОВОГО СООБЩЕНИЯ
