@@ -931,8 +931,9 @@ namespace IPS_Notif.Services
                     string subjectCol = FindColumn(dt, "Тема сообщения", "Тема", "Subject");
                     string senderCol = FindColumn(dt, "Отправитель", "Sender", "От");
                     string dateCol = FindColumn(dt, "Начато", "Дата", "Date", "CreatedDate");
+                    string processCol = FindColumn(dt, "Процесс", "Process");
 
-                    DebugLogger.Log($"[MailPollingService] Найденные колонки: ID='{objectIdCol}', Subject='{subjectCol}', Sender='{senderCol}', Date='{dateCol}'");
+                    DebugLogger.Log($"[MailPollingService] Найденные колонки: ID='{objectIdCol}', Subject='{subjectCol}', Sender='{senderCol}', Process='{processCol}'");
 
                     if (string.IsNullOrEmpty(objectIdCol))
                     {
@@ -992,16 +993,37 @@ namespace IPS_Notif.Services
                                 try { createdDate = Convert.ToDateTime(row[dateCol]); } catch { }
                             }
 
+                            // Получаем название процесса (это и есть "тема" для пользователя)
+                            string processName = "";
+                            if (!string.IsNullOrEmpty(processCol) && dt.Columns.Contains(processCol) && row[processCol] != DBNull.Value)
+                            {
+                                processName = row[processCol].ToString();
+                            }
+
+                            // Формируем тело уведомления
+                            string body = "";
+                            if (!string.IsNullOrEmpty(processName))
+                            {
+                                body = processName;
+                                if (!string.IsNullOrEmpty(senderName))
+                                    body += $"\nОт: {senderName}";
+                            }
+                            else if (!string.IsNullOrEmpty(senderName))
+                            {
+                                body = $"От: {senderName}";
+                            }
+
                             var item = new NotificationItem
                             {
                                 ObjectId = objectId,
                                 Subject = string.IsNullOrEmpty(subject) ? "Новое сообщение" : subject,
+                                Body = body,
                                 SenderName = senderName,
                                 CreatedDate = createdDate
                             };
 
                             result.Add(item);
-                            DebugLogger.Log($"[MailPollingService] Письмо: '{subject}' от '{senderName}'");
+                            DebugLogger.Log($"[MailPollingService] Письмо: '{subject}' | Процесс: '{processName}' | От: '{senderName}'");
                         }
                         catch (Exception ex)
                         {

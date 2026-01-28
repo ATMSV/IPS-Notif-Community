@@ -269,12 +269,15 @@ namespace IPS_Notif
 
                 foreach (var mail in mailItems)
                 {
-                    DebugLogger.Log($"[IpsNotifModule] Показываем: '{mail.Subject}' от '{mail.SenderName}'");
+                    DebugLogger.Log($"[IpsNotifModule] Показываем: '{mail.Subject}' | Body: '{mail.Body}' | От: '{mail.SenderName}'");
 
-                    // Формируем тело уведомления
-                    mail.Body = !string.IsNullOrEmpty(mail.SenderName)
-                        ? $"От: {mail.SenderName}"
-                        : "Новое сообщение";
+                    // Если Body не заполнен - формируем из SenderName
+                    if (string.IsNullOrEmpty(mail.Body))
+                    {
+                        mail.Body = !string.IsNullOrEmpty(mail.SenderName)
+                            ? $"От: {mail.SenderName}"
+                            : "Новое сообщение";
+                    }
 
                     // WinForms - показываем Toast
                     ToastManager.Instance.Show(mail);
