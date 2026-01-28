@@ -895,27 +895,86 @@ namespace IPS_Notif.Services
 
                     DebugLogger.Log($"[MailPollingService] Получено {dt.Rows.Count} записей");
 
-                    // Логируем структуру таблицы
-                    DebugLogger.Log($"[MailPollingService] Колонки: {string.Join(", ", dt.Columns.Cast<DataColumn>().Select(c => c.ColumnName))}");
+                    // Логируем структуру таблицы (только первые 5 колонок)
+                    var colNames = dt.Columns.Cast<DataColumn>().Take(10).Select(c => c.ColumnName);
+                    DebugLogger.Log($"[MailPollingService] Колонки (первые 10): {string.Join(", ", colNames)}");
 
-                    // Обрабатываем результаты
-                    int count = 0;
-                    foreach (DataRow row in dt.Rows)
+                    // Определяем имена колонок (могут быть русские или системные)
+                    string objectIdCol = FindColumn(dt, "Идентификатор версии объекта", "F_OBJECT_ID", "ObjectID", "ID");
+                    string subjectCol = FindColumn(dt, "Тема сообщения", "Тема", "Subject");
+                    string senderCol = FindColumn(dt, "Отправитель", "Sender", "От");
+                    string dateCol = FindColumn(dt, "Начато", "Дата", "Date", "CreatedDate");
+
+                    DebugLogger.Log($"[MailPollingService] Найденные колонки: ID='{objectIdCol}', Subject='{subjectCol}', Sender='{senderCol}', Date='{dateCol}'");
+
+                    if (string.IsNullOrEmpty(objectIdCol))
                     {
-                        if (count >= maxCount) break;
+                        DebugLogger.Log("[MailPollingService] Колонка с ID объекта не найдена!");
+                        // Показываем все колонки для отладки
+                        foreach (DataColumn col in dt.Columns)
+                        {
+                            DebugLogger.Log($"[MailPollingService]   Колонка: '{col.ColumnName}' ({col.DataType.Name})");
+                        }
+                        return result;
+                    }
 
+                    // Обрабатываем результаты (берём последние maxCount записей - они новее)
+                    int startIndex = Math.Max(0, dt.Rows.Count - maxCount);
+                    for (int i = dt.Rows.Count - 1; i >= startIndex && result.Count < maxCount; i--)
+                    {
                         try
                         {
-                            long objectId = row["F_OBJECT_ID"] != DBNull.Value ? Convert.ToInt64(row["F_OBJECT_ID"]) : 0;
+                            var row = dt.Rows[i];
+
+                            // Получаем ID объекта
+                            long objectId = 0;
+                            if (!string.IsNullOrEmpty(objectIdCol) && row[objectIdCol] != DBNull.Value)
+                            {
+                                objectId = Convert.ToInt64(row[objectIdCol]);
+                            }
+
                             if (objectId <= 0) continue;
 
-                            // Получаем детали письма через GetObject
-                            var mailItem = GetMailItemDetails(session, objectId);
-                            if (mailItem != null)
+                            // Получаем тему напрямую из таблицы (быстрее чем GetObject)
+                            string subject = "";
+                            if (!string.IsNullOrEmpty(subjectCol) && dt.Columns.Contains(subjectCol) && row[subjectCol] != DBNull.Value)
                             {
-                                result.Add(mailItem);
-                                count++;
+                                subject = row[subjectCol].ToString();
                             }
+
+                            // Получаем отправителя
+                            string senderName = "";
+                            if (!string.IsNullOrEmpty(senderCol) && dt.Columns.Contains(senderCol) && row[senderCol] != DBNull.Value)
+                            {
+                                var senderValue = row[senderCol];
+                                // Может быть ID пользователя или имя
+                                if (senderValue is long senderId)
+                                {
+                                    senderName = GetUserName(session, senderId);
+                                }
+                                else
+                                {
+                                    senderName = senderValue.ToString();
+                                }
+                            }
+
+                            // Получаем дату
+                            DateTime createdDate = DateTime.Now;
+                            if (!string.IsNullOrEmpty(dateCol) && dt.Columns.Contains(dateCol) && row[dateCol] != DBNull.Value)
+                            {
+                                try { createdDate = Convert.ToDateTime(row[dateCol]); } catch { }
+                            }
+
+                            var item = new NotificationItem
+                            {
+                                ObjectId = objectId,
+                                Subject = string.IsNullOrEmpty(subject) ? "Новое сообщение" : subject,
+                                SenderName = senderName,
+                                CreatedDate = createdDate
+                            };
+
+                            result.Add(item);
+                            DebugLogger.Log($"[MailPollingService] Письмо: '{subject}' от '{senderName}'");
                         }
                         catch (Exception ex)
                         {
@@ -930,6 +989,19 @@ namespace IPS_Notif.Services
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Найти колонку по одному из возможных имён
+        /// </summary>
+        private string FindColumn(DataTable dt, params string[] possibleNames)
+        {
+            foreach (var name in possibleNames)
+            {
+                if (dt.Columns.Contains(name))
+                    return name;
+            }
+            return null;
         }
 
         /// <summary>
