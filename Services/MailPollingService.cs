@@ -1,8 +1,10 @@
 using System;
+using System.Data;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 using Intermech.Interfaces.Client;
+using Intermech.Kernel.Search;
 using IPS_Notif.Helpers;
 
 namespace IPS_Notif.Services
@@ -472,6 +474,15 @@ namespace IPS_Notif.Services
                         // 5. MailBoxes - коллекция почтовых ящиков (может содержать письма)
                         ExploreMailBoxes(assembly);
 
+                        // 6. IDescriptor - базовый интерфейс дескрипторов
+                        ExploreIDescriptor(assembly);
+
+                        // 7. CategoryID - запрос писем через БД по категории
+                        ExploreCategoryQuery();
+
+                        // 8. MailView UI - исследование UI компонентов
+                        ExploreMailViewUI(assembly);
+
                         break;
                     }
                 }
@@ -862,6 +873,289 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.Log($"[MailBoxes]     Error: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Исследование IDescriptor - базовый интерфейс дескрипторов
+        /// </summary>
+        private void ExploreIDescriptor(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[IDescriptor] === Исследование IDescriptor ===");
+
+                // Ищем интерфейс IDescriptor в Navigator
+                Type iDescriptorType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (asm.GetName().Name == "Intermech.Navigator")
+                    {
+                        iDescriptorType = asm.GetType("Intermech.Navigator.IDescriptor");
+                        break;
+                    }
+                }
+
+                if (iDescriptorType == null)
+                {
+                    // Пробуем найти через InboxDescriptor
+                    var inboxDescType = assembly.GetType("Intermech.Workflow.Client.InboxDescriptor");
+                    if (inboxDescType != null)
+                    {
+                        var interfaces = inboxDescType.GetInterfaces();
+                        foreach (var iface in interfaces)
+                        {
+                            DebugLogger.Log($"[IDescriptor] InboxDescriptor implements: {iface.FullName}");
+                            if (iface.Name == "IDescriptor" || iface.Name.Contains("Descriptor"))
+                            {
+                                iDescriptorType = iface;
+                            }
+                        }
+                    }
+                }
+
+                if (iDescriptorType != null)
+                {
+                    DebugLogger.Log($"[IDescriptor] Тип найден: {iDescriptorType.FullName}");
+
+                    // Методы интерфейса
+                    var methods = iDescriptorType.GetMethods();
+                    foreach (var m in methods)
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[IDescriptor]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+
+                    // Свойства интерфейса
+                    var props = iDescriptorType.GetProperties();
+                    foreach (var p in props)
+                    {
+                        DebugLogger.Log($"[IDescriptor]   property {p.PropertyType.Name} {p.Name}");
+                    }
+                }
+
+                // Исследуем базовый класс InboxDescriptor
+                var inboxType = assembly.GetType("Intermech.Workflow.Client.InboxDescriptor");
+                if (inboxType != null)
+                {
+                    DebugLogger.Log("[IDescriptor] --- Базовые классы InboxDescriptor ---");
+                    var baseType = inboxType.BaseType;
+                    while (baseType != null && baseType != typeof(object))
+                    {
+                        DebugLogger.Log($"[IDescriptor]   Base: {baseType.FullName}");
+
+                        // Методы базового класса
+                        var baseMethods = baseType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                        foreach (var m in baseMethods)
+                        {
+                            if (m.Name.Contains("Get") || m.Name.Contains("Load") || m.Name.Contains("Items") || m.Name.Contains("Child"))
+                            {
+                                var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                                DebugLogger.Log($"[IDescriptor]     {m.ReturnType.Name} {m.Name}({pars})");
+                            }
+                        }
+
+                        baseType = baseType.BaseType;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IDescriptor]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование запроса писем через CategoryID
+        /// </summary>
+        private void ExploreCategoryQuery()
+        {
+            try
+            {
+                DebugLogger.Log("[CategoryQuery] === Запрос писем по CategoryID ===");
+
+                using (var keeper = new SessionKeeper())
+                {
+                    var session = keeper.Session;
+                    if (session == null)
+                    {
+                        DebugLogger.Log("[CategoryQuery] Session = null");
+                        return;
+                    }
+
+                    // CategoryID для входящих = 1075
+                    int inboxCategoryId = 1075;
+
+                    DebugLogger.Log($"[CategoryQuery] Пробуем получить объекты по CategoryID = {inboxCategoryId}");
+
+                    // Способ 1: GetObjectCollection по категории
+                    try
+                    {
+                        var collection = session.GetObjectCollection(inboxCategoryId);
+                        if (collection != null)
+                        {
+                            DebugLogger.Log($"[CategoryQuery] GetObjectCollection({inboxCategoryId}) вернул коллекцию");
+
+                            // Пробуем Select без параметров
+                            try
+                            {
+                                var dt = collection.Select(new Intermech.Kernel.Search.DBRecordSetParams(null, null, null, null));
+                                if (dt != null)
+                                {
+                                    DebugLogger.Log($"[CategoryQuery] Select вернул {dt.Rows.Count} записей");
+
+                                    // Показываем структуру таблицы
+                                    if (dt.Columns.Count > 0)
+                                    {
+                                        var cols = new System.Text.StringBuilder();
+                                        foreach (System.Data.DataColumn col in dt.Columns)
+                                        {
+                                            if (cols.Length > 0) cols.Append(", ");
+                                            cols.Append(col.ColumnName);
+                                        }
+                                        DebugLogger.Log($"[CategoryQuery] Колонки: {cols}");
+                                    }
+
+                                    // Показываем первые 3 записи
+                                    for (int i = 0; i < Math.Min(3, dt.Rows.Count); i++)
+                                    {
+                                        var row = dt.Rows[i];
+                                        var vals = new System.Text.StringBuilder();
+                                        for (int j = 0; j < Math.Min(5, dt.Columns.Count); j++)
+                                        {
+                                            if (vals.Length > 0) vals.Append(" | ");
+                                            var val = row[j]?.ToString() ?? "null";
+                                            if (val.Length > 30) val = val.Substring(0, 30) + "...";
+                                            vals.Append($"{dt.Columns[j].ColumnName}={val}");
+                                        }
+                                        DebugLogger.Log($"[CategoryQuery]   [{i}] {vals}");
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.Log($"[CategoryQuery] Select error: {ex.Message}");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[CategoryQuery] GetObjectCollection error: {ex.Message}");
+                    }
+
+                    // Способ 2: Ищем метод для получения писем по категории
+                    DebugLogger.Log("[CategoryQuery] --- Исследование IUserSession ---");
+                    var sessionType = session.GetType();
+                    var sessionMethods = sessionType.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+                    foreach (var m in sessionMethods)
+                    {
+                        if (m.Name.Contains("Mail") || m.Name.Contains("Category") || m.Name.Contains("Inbox"))
+                        {
+                            var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                            DebugLogger.Log($"[CategoryQuery]   {m.ReturnType.Name} {m.Name}({pars})");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[CategoryQuery]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование MailView UI компонентов
+        /// </summary>
+        private void ExploreMailViewUI(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[MailViewUI] === Исследование MailView UI ===");
+
+                var mailViewType = assembly.GetType("Intermech.Workflow.Client.MailView");
+                if (mailViewType == null)
+                {
+                    DebugLogger.Log("[MailViewUI] MailView не найден");
+                    return;
+                }
+
+                // Ищем приватные поля - там могут быть UI контролы
+                DebugLogger.Log("[MailViewUI] --- Приватные поля MailView ---");
+                var fields = mailViewType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
+                foreach (var f in fields)
+                {
+                    string typeName = f.FieldType.Name;
+                    // Ищем контролы, гриды, списки
+                    if (typeName.Contains("Grid") || typeName.Contains("List") ||
+                        typeName.Contains("View") || typeName.Contains("Control") ||
+                        typeName.Contains("Tree") || typeName.Contains("Data") ||
+                        typeName.Contains("Collection") || typeName.Contains("Binding"))
+                    {
+                        DebugLogger.Log($"[MailViewUI]   {f.FieldType.Name} {f.Name}");
+                    }
+                }
+
+                // Ищем свойства с коллекциями
+                DebugLogger.Log("[MailViewUI] --- Свойства MailView (все) ---");
+                var props = mailViewType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var p in props)
+                {
+                    DebugLogger.Log($"[MailViewUI]   {p.PropertyType.Name} {p.Name}");
+                }
+
+                // Ищем типы связанные с отображением писем
+                DebugLogger.Log("[MailViewUI] --- Типы связанные с Mail в сборке ---");
+                foreach (var type in assembly.GetTypes())
+                {
+                    if ((type.Name.Contains("Mail") || type.Name.Contains("Inbox")) &&
+                        (type.Name.Contains("Item") || type.Name.Contains("Node") ||
+                         type.Name.Contains("Data") || type.Name.Contains("Model") ||
+                         type.Name.Contains("View") || type.Name.Contains("List")))
+                    {
+                        DebugLogger.Log($"[MailViewUI]   Тип: {type.Name}");
+
+                        // Для интересных типов показываем свойства
+                        if (type.Name.Contains("Item") || type.Name.Contains("Data") || type.Name.Contains("Model"))
+                        {
+                            var typeProps = type.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                            foreach (var p in typeProps)
+                            {
+                                DebugLogger.Log($"[MailViewUI]     {p.PropertyType.Name} {p.Name}");
+                            }
+                        }
+                    }
+                }
+
+                // Ищем MailBoxNode - узел дерева почты
+                var mailBoxNodeType = assembly.GetType("Intermech.Workflow.Client.MailBoxNode");
+                if (mailBoxNodeType != null)
+                {
+                    DebugLogger.Log("[MailViewUI] --- MailBoxNode (узел дерева) ---");
+
+                    // Методы для получения дочерних элементов
+                    var methods = mailBoxNodeType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    foreach (var m in methods)
+                    {
+                        if (m.Name.Contains("Get") || m.Name.Contains("Child") ||
+                            m.Name.Contains("Load") || m.Name.Contains("Items") ||
+                            m.Name.Contains("Nodes") || m.Name.Contains("Data"))
+                        {
+                            var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                            DebugLogger.Log($"[MailViewUI]   {m.ReturnType.Name} {m.Name}({pars})");
+                        }
+                    }
+
+                    // Свойства
+                    var nodeProps = mailBoxNodeType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    foreach (var p in nodeProps)
+                    {
+                        DebugLogger.Log($"[MailViewUI]   property {p.PropertyType.Name} {p.Name}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailViewUI]", ex);
             }
         }
 
