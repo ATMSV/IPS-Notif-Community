@@ -1265,7 +1265,10 @@ namespace IPS_Notif.Services
                     ExploreNodeQueryFromInstance(inboxNode, assembly);
                 }
 
-                // 4. Исследуем INodeQuery интерфейс
+                // 4. Исследуем INodeItems интерфейс (InboxDescriptor его реализует!)
+                ExploreINodeItems(assembly);
+
+                // 5. Исследуем INodeQuery интерфейс
                 ExploreINodeQuery(assembly);
 
                 // 5. Исследуем MailBoxNode (базовый класс)
@@ -1314,20 +1317,39 @@ namespace IPS_Notif.Services
                                 DebugLogger.Log($"[NodeQuery]   ContentType.{names[i]} = {(int)values.GetValue(i)}");
                             }
 
-                            // Пробуем вызвать с первым значением
+                            // Пробуем вызвать с NonFolders (2) - письма это не папки
+                            object nonFoldersValue = null;
+                            for (int i = 0; i < names.Length; i++)
+                            {
+                                if (names[i] == "NonFolders")
+                                {
+                                    nonFoldersValue = values.GetValue(i);
+                                    break;
+                                }
+                            }
+
+                            if (nonFoldersValue == null)
+                                nonFoldersValue = Enum.ToObject(contentTypeEnum, 2); // Fallback
+
+                            DebugLogger.Log($"[NodeQuery] Вызываем GetQuery с ContentType.NonFolders ({nonFoldersValue})...");
                             try
                             {
-                                var firstValue = values.GetValue(0);
-                                var query = getQueryMethod.Invoke(node, new object[] { firstValue });
+                                var query = getQueryMethod.Invoke(node, new object[] { nonFoldersValue });
                                 if (query != null)
                                 {
-                                    DebugLogger.Log($"[NodeQuery] >>> GetQuery вернул: {query.GetType().Name}");
+                                    DebugLogger.Log($"[NodeQuery] >>> GetQuery вернул: {query.GetType().FullName}");
                                     ExploreQueryObject(query);
+                                }
+                                else
+                                {
+                                    DebugLogger.Log("[NodeQuery] >>> GetQuery вернул null");
                                 }
                             }
                             catch (Exception ex)
                             {
                                 DebugLogger.Log($"[NodeQuery] Ошибка вызова GetQuery: {ex.Message}");
+                                if (ex.InnerException != null)
+                                    DebugLogger.Log($"[NodeQuery] InnerException: {ex.InnerException.Message}");
                             }
                         }
                     }
@@ -1462,6 +1484,119 @@ namespace IPS_Notif.Services
                     vals.Append($"{dt.Columns[j].ColumnName}={val}");
                 }
                 DebugLogger.Log($"{prefix}   [{i}] {vals}");
+            }
+        }
+
+        /// <summary>
+        /// Исследование интерфейса INodeItems (InboxDescriptor его реализует)
+        /// </summary>
+        private void ExploreINodeItems(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[INodeItems] === Исследование INodeItems ===");
+
+                // Ищем интерфейс
+                Type iNodeItemsType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (asm.GetName().Name == "Intermech.Navigator")
+                    {
+                        iNodeItemsType = asm.GetType("Intermech.Navigator.Interfaces.INodeItems");
+                        break;
+                    }
+                }
+
+                if (iNodeItemsType != null)
+                {
+                    DebugLogger.Log($"[INodeItems] Интерфейс найден: {iNodeItemsType.FullName}");
+
+                    // Методы
+                    var methods = iNodeItemsType.GetMethods();
+                    foreach (var m in methods)
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[INodeItems]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+
+                    // Свойства
+                    var props = iNodeItemsType.GetProperties();
+                    foreach (var p in props)
+                    {
+                        DebugLogger.Log($"[INodeItems]   property {p.PropertyType.Name} {p.Name}");
+                    }
+                }
+
+                // Получаем InboxDescriptor и пробуем вызвать методы INodeItems
+                var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
+                if (mailNodeType != null)
+                {
+                    var inboxDescProp = mailNodeType.GetProperty("InboxDescriptor",
+                        BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                    if (inboxDescProp != null)
+                    {
+                        var inboxDesc = inboxDescProp.GetValue(null);
+                        if (inboxDesc != null)
+                        {
+                            DebugLogger.Log("[INodeItems] Пробуем методы INodeItems на InboxDescriptor...");
+
+                            // Ищем методы связанные с Items
+                            var descType = inboxDesc.GetType();
+                            var allMethods = descType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                            foreach (var m in allMethods)
+                            {
+                                if (m.Name.Contains("Item") || m.Name.Contains("Node") ||
+                                    m.Name.Contains("Get") || m.Name.Contains("Count") ||
+                                    m.Name.Contains("Query") || m.Name.Contains("Select"))
+                                {
+                                    var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                                    DebugLogger.Log($"[INodeItems]   {m.ReturnType.Name} {m.Name}({pars})");
+                                }
+                            }
+
+                            // Пробуем GetItems если есть
+                            var getItemsMethod = descType.GetMethod("GetItems", BindingFlags.Instance | BindingFlags.Public);
+                            if (getItemsMethod != null)
+                            {
+                                DebugLogger.Log("[INodeItems] Найден метод GetItems!");
+                                try
+                                {
+                                    var items = getItemsMethod.Invoke(inboxDesc, null);
+                                    if (items != null)
+                                    {
+                                        DebugLogger.Log($"[INodeItems] >>> GetItems вернул: {items.GetType().Name}");
+                                        if (items is System.Collections.IEnumerable enumerable)
+                                        {
+                                            int count = 0;
+                                            foreach (var item in enumerable)
+                                            {
+                                                if (count < 5)
+                                                    DebugLogger.Log($"[INodeItems]   Item[{count}]: {item}");
+                                                count++;
+                                            }
+                                            DebugLogger.Log($"[INodeItems] Всего items: {count}");
+                                        }
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    DebugLogger.Log($"[INodeItems] Ошибка GetItems: {ex.Message}");
+                                }
+                            }
+
+                            // Пробуем GetNodeItems
+                            var getNodeItemsMethod = descType.GetMethod("GetNodeItems", BindingFlags.Instance | BindingFlags.Public);
+                            if (getNodeItemsMethod != null)
+                            {
+                                DebugLogger.Log("[INodeItems] Найден метод GetNodeItems!");
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[INodeItems]", ex);
             }
         }
 
