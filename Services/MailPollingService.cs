@@ -469,6 +469,9 @@ namespace IPS_Notif.Services
                         // 4. MailNode - основной класс для работы с почтой
                         ExploreMailNode(assembly);
 
+                        // 5. MailBoxes - коллекция почтовых ящиков (может содержать письма)
+                        ExploreMailBoxes(assembly);
+
                         break;
                     }
                 }
@@ -679,6 +682,186 @@ namespace IPS_Notif.Services
                     var staticMod = m.IsStatic ? "static " : "";
                     DebugLogger.Log($"[MailNode]   {staticMod}{m.ReturnType.Name} {m.Name}({pars})");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Исследование MailBoxes - коллекция почтовых ящиков
+        /// </summary>
+        private void ExploreMailBoxes(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[MailBoxes] === Исследование MailBoxes ===");
+
+                var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
+                if (mailNodeType == null)
+                {
+                    DebugLogger.Log("[MailBoxes] MailNode не найден");
+                    return;
+                }
+
+                // Получаем MailBoxes
+                var mailBoxesProp = mailNodeType.GetProperty("MailBoxes",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+                if (mailBoxesProp == null)
+                {
+                    DebugLogger.Log("[MailBoxes] Свойство MailBoxes не найдено");
+                    return;
+                }
+
+                var mailBoxes = mailBoxesProp.GetValue(null);
+                if (mailBoxes == null)
+                {
+                    DebugLogger.Log("[MailBoxes] MailBoxes = null");
+                    return;
+                }
+
+                var collectionType = mailBoxes.GetType();
+                DebugLogger.Log($"[MailBoxes] Тип коллекции: {collectionType.FullName}");
+
+                // Исследуем тип DescriptorCollection
+                DebugLogger.Log("[MailBoxes] --- Методы DescriptorCollection ---");
+                var methods = collectionType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var m in methods)
+                {
+                    if (m.DeclaringType == collectionType || m.Name.Contains("Get") || m.Name.Contains("Item") || m.Name.Contains("Count"))
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[MailBoxes]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+                }
+
+                // Свойства
+                DebugLogger.Log("[MailBoxes] --- Свойства DescriptorCollection ---");
+                var props = collectionType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var p in props)
+                {
+                    DebugLogger.Log($"[MailBoxes]   {p.PropertyType.Name} {p.Name}");
+                }
+
+                // Пробуем получить Count
+                var countProp = collectionType.GetProperty("Count");
+                if (countProp != null)
+                {
+                    var count = countProp.GetValue(mailBoxes);
+                    DebugLogger.Log($"[MailBoxes] >>> Count = {count}");
+                }
+
+                // Пробуем перебрать как IEnumerable
+                if (mailBoxes is System.Collections.IEnumerable enumerable)
+                {
+                    DebugLogger.Log("[MailBoxes] >>> Коллекция IEnumerable, перебираем элементы:");
+                    int index = 0;
+                    foreach (var item in enumerable)
+                    {
+                        if (item == null)
+                        {
+                            DebugLogger.Log($"[MailBoxes]   [{index}] = null");
+                        }
+                        else
+                        {
+                            var itemType = item.GetType();
+                            DebugLogger.Log($"[MailBoxes]   [{index}] Тип: {itemType.Name}");
+
+                            // Исследуем элемент
+                            ExploreMailBoxItem(item, itemType, index);
+                        }
+                        index++;
+                        if (index > 10) // Ограничиваем вывод
+                        {
+                            DebugLogger.Log($"[MailBoxes]   ... и ещё {((System.Collections.ICollection)mailBoxes).Count - index} элементов");
+                            break;
+                        }
+                    }
+                }
+
+                // Ищем методы для получения писем
+                DebugLogger.Log("[MailBoxes] --- Поиск методов для получения писем ---");
+                var allMethods = collectionType.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var m in allMethods)
+                {
+                    if (m.ReturnType.Name.Contains("Collection") ||
+                        m.ReturnType.Name.Contains("List") ||
+                        m.ReturnType.Name.Contains("Mail") ||
+                        m.Name.Contains("Mail") ||
+                        m.Name.Contains("Message"))
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[MailBoxes]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailBoxes]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование элемента MailBox
+        /// </summary>
+        private void ExploreMailBoxItem(object item, Type itemType, int index)
+        {
+            try
+            {
+                // Свойства элемента
+                var props = itemType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var p in props)
+                {
+                    try
+                    {
+                        var val = p.GetValue(item);
+                        string valStr = val?.ToString() ?? "null";
+                        if (valStr.Length > 50) valStr = valStr.Substring(0, 50) + "...";
+                        DebugLogger.Log($"[MailBoxes]     {p.Name} = {valStr}");
+                    }
+                    catch { }
+                }
+
+                // Методы которые могут возвращать письма
+                var methods = itemType.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var m in methods)
+                {
+                    if (m.DeclaringType == itemType &&
+                        (m.Name.Contains("Get") || m.Name.Contains("Mail") || m.Name.Contains("Message") || m.Name.Contains("Items")))
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[MailBoxes]     method: {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+                }
+
+                // Если это InboxDescriptor - пробуем найти связанные данные
+                if (itemType.Name == "InboxDescriptor" || itemType.Name.Contains("Descriptor"))
+                {
+                    // Ищем поля которые могут содержать коллекции
+                    var fields = itemType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
+                    foreach (var f in fields)
+                    {
+                        if (f.FieldType.Name.Contains("Collection") ||
+                            f.FieldType.Name.Contains("List") ||
+                            f.FieldType.Name.Contains("Dictionary"))
+                        {
+                            DebugLogger.Log($"[MailBoxes]     field: {f.FieldType.Name} {f.Name}");
+
+                            // Пробуем получить значение
+                            try
+                            {
+                                var fieldVal = f.GetValue(item);
+                                if (fieldVal is System.Collections.ICollection coll)
+                                {
+                                    DebugLogger.Log($"[MailBoxes]       >>> {f.Name}.Count = {coll.Count}");
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[MailBoxes]     Error: {ex.Message}");
             }
         }
 
