@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -295,7 +296,15 @@ namespace IPS_Notif.Services
 
             try
             {
-                // Ищем событие ObjectsCreated или подобное
+                // INotificationService использует метод Subscribe(string eventName, handler)
+                // а не прямые события .NET
+                // Пробуем подписаться через метод Subscribe
+                if (TrySubscribeViaMethod())
+                {
+                    return; // Успешно подписались
+                }
+
+                // Fallback: ищем прямые события
                 var eventNames = new[] { "ObjectsCreated", "OnObjectsCreated", "ObjectCreated", "OnObjectCreated" };
 
                 foreach (var eventName in eventNames)
@@ -310,19 +319,15 @@ namespace IPS_Notif.Services
 
                 if (_objectsCreatedEvent == null)
                 {
-                    // Ищем любое событие
+                    // Логируем доступные события
                     var events = _notificationServiceType.GetEvents(BindingFlags.Instance | BindingFlags.Public);
                     if (events.Length > 0)
                     {
-                        DebugLogger.Log("[NotificationListener] Доступные события:");
+                        DebugLogger.Log("[NotificationListener] Доступные прямые события:");
                         foreach (var evt in events)
                         {
                             DebugLogger.Log($"  {evt.Name} ({evt.EventHandlerType?.Name})");
                         }
-                    }
-                    else
-                    {
-                        DebugLogger.Log("[NotificationListener] События не найдены");
                     }
                     return;
                 }
@@ -333,25 +338,10 @@ namespace IPS_Notif.Services
 
                 if (handlerType != null)
                 {
-                    // Создаём делегат через рефлексию
-                    var invokeMethod = handlerType.GetMethod("Invoke");
-                    var parameters = invokeMethod?.GetParameters();
-
-                    DebugLogger.Log($"[NotificationListener] Параметры обработчика:");
-                    if (parameters != null)
-                    {
-                        foreach (var p in parameters)
-                        {
-                            DebugLogger.Log($"  {p.ParameterType.Name} {p.Name}");
-                        }
-                    }
-
-                    // Создаём динамический обработчик
                     _eventHandler = Delegate.CreateDelegate(handlerType, this,
                         typeof(NotificationListener).GetMethod(nameof(OnObjectsCreatedHandler),
                             BindingFlags.Instance | BindingFlags.NonPublic));
 
-                    // Подписываемся
                     _objectsCreatedEvent.AddEventHandler(_notificationService, _eventHandler);
                     DebugLogger.Log($"[NotificationListener] Подписка на {_objectsCreatedEvent.Name} успешна");
                 }
@@ -359,53 +349,105 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка подписки на события", ex);
-
-                // Пробуем альтернативный подход - метод Subscribe
-                TrySubscribeViaMethod();
             }
         }
 
         /// <summary>
-        /// Попытка подписки через метод Subscribe
+        /// Попытка подписки через метод Subscribe(string, NotificationEventHandler)
         /// </summary>
-        private void TrySubscribeViaMethod()
+        private bool TrySubscribeViaMethod()
         {
             try
             {
-                if (_notificationService == null) return;
+                if (_notificationService == null) return false;
 
-                // Ищем метод Subscribe
-                var subscribeMethod = _notificationServiceType?.GetMethod("Subscribe",
-                    BindingFlags.Instance | BindingFlags.Public);
+                // Ищем метод Subscribe(string, NotificationEventHandler)
+                var methods = _notificationServiceType?.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+                MethodInfo subscribeMethod = null;
+                Type handlerType = null;
 
-                if (subscribeMethod != null)
+                foreach (var m in methods)
                 {
-                    var pars = subscribeMethod.GetParameters();
-                    DebugLogger.Log($"[NotificationListener] Метод Subscribe найден с {pars.Length} параметрами:");
-                    foreach (var p in pars)
+                    if (m.Name == "Subscribe")
                     {
-                        DebugLogger.Log($"  {p.ParameterType.Name} {p.Name}");
-                    }
-
-                    // Пробуем подписаться на "ObjectsCreated"
-                    // Сигнатура обычно: Subscribe(string eventName, NotificationEventHandler handler)
-                    if (pars.Length >= 2 && pars[0].ParameterType == typeof(string))
-                    {
-                        var handlerType = pars[1].ParameterType;
-
-                        // Создаём обработчик
-                        var handler = CreateGenericHandler(handlerType);
-                        if (handler != null)
+                        var pars = m.GetParameters();
+                        if (pars.Length == 2 && pars[0].ParameterType == typeof(string))
                         {
-                            subscribeMethod.Invoke(_notificationService, new object[] { "ObjectsCreated", handler });
-                            DebugLogger.Log("[NotificationListener] Подписка через Subscribe('ObjectsCreated') выполнена");
+                            subscribeMethod = m;
+                            handlerType = pars[1].ParameterType;
+                            DebugLogger.Log($"[NotificationListener] Найден Subscribe(String, {handlerType.Name})");
+                            break;
                         }
                     }
                 }
+
+                if (subscribeMethod == null || handlerType == null)
+                {
+                    DebugLogger.Log("[NotificationListener] Метод Subscribe(string, handler) не найден");
+                    return false;
+                }
+
+                // Получаем информацию о типе делегата NotificationEventHandler
+                var invokeMethod = handlerType.GetMethod("Invoke");
+                if (invokeMethod != null)
+                {
+                    var pars = invokeMethod.GetParameters();
+                    DebugLogger.Log($"[NotificationListener] Сигнатура обработчика:");
+                    foreach (var p in pars)
+                    {
+                        DebugLogger.Log($"  {p.ParameterType.FullName} {p.Name}");
+                    }
+                }
+
+                // Создаём обработчик
+                _eventHandler = CreateGenericHandler(handlerType);
+                if (_eventHandler == null)
+                {
+                    DebugLogger.Log("[NotificationListener] Не удалось создать обработчик");
+                    return false;
+                }
+
+                // Подписываемся на разные события
+                var eventNames = new[] { "ObjectsCreated", "ObjectCreated", "MailCreated" };
+
+                foreach (var eventName in eventNames)
+                {
+                    try
+                    {
+                        subscribeMethod.Invoke(_notificationService, new object[] { eventName, _eventHandler });
+                        DebugLogger.Log($"[NotificationListener] Подписка на '{eventName}' выполнена!");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[NotificationListener] Не удалось подписаться на '{eventName}': {ex.Message}");
+                    }
+                }
+
+                // Также подписываемся на общие события OnAfterEvent
+                try
+                {
+                    var onAfterEvent = _notificationServiceType.GetEvent("OnAfterEvent");
+                    if (onAfterEvent != null)
+                    {
+                        var afterHandler = CreateGenericHandler(onAfterEvent.EventHandlerType);
+                        if (afterHandler != null)
+                        {
+                            onAfterEvent.AddEventHandler(_notificationService, afterHandler);
+                            DebugLogger.Log("[NotificationListener] Подписка на OnAfterEvent выполнена!");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    DebugLogger.Log($"[NotificationListener] Ошибка подписки на OnAfterEvent: {ex.Message}");
+                }
+
+                return true;
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка подписки через метод", ex);
+                return false;
             }
         }
 
@@ -416,30 +458,69 @@ namespace IPS_Notif.Services
         {
             try
             {
-                // Ищем подходящий метод в текущем классе
-                var methods = typeof(NotificationListener).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic);
-                foreach (var method in methods)
+                // Получаем сигнатуру делегата
+                var invokeMethod = delegateType.GetMethod("Invoke");
+                var parameters = invokeMethod?.GetParameters();
+
+                if (parameters == null || parameters.Length == 0)
                 {
-                    if (method.Name.StartsWith("OnObjectsCreated"))
-                    {
-                        try
-                        {
-                            var handler = Delegate.CreateDelegate(delegateType, this, method, false);
-                            if (handler != null)
-                            {
-                                DebugLogger.Log($"[NotificationListener] Создан обработчик {method.Name}");
-                                return handler;
-                            }
-                        }
-                        catch { }
-                    }
+                    DebugLogger.Log("[NotificationListener] Делегат без параметров - не поддерживается");
+                    return null;
                 }
+
+                // Ищем подходящий метод-обработчик
+                var handlerMethods = new[]
+                {
+                    nameof(OnNotificationEventHandler),
+                    nameof(OnObjectsCreatedHandler),
+                    nameof(OnObjectsCreatedHandlerAlt)
+                };
+
+                foreach (var methodName in handlerMethods)
+                {
+                    var method = typeof(NotificationListener).GetMethod(methodName,
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+
+                    if (method == null) continue;
+
+                    try
+                    {
+                        var handler = Delegate.CreateDelegate(delegateType, this, method, false);
+                        if (handler != null)
+                        {
+                            DebugLogger.Log($"[NotificationListener] Создан обработчик через метод {methodName}");
+                            return handler;
+                        }
+                    }
+                    catch { }
+                }
+
+                DebugLogger.Log("[NotificationListener] Не удалось создать обработчик ни одним методом");
             }
             catch (Exception ex)
             {
                 DebugLogger.Log($"[NotificationListener] Ошибка создания обработчика: {ex.Message}");
             }
             return null;
+        }
+
+        /// <summary>
+        /// Универсальный обработчик NotificationEventHandler(object, NotificationEventArgs)
+        /// </summary>
+        private void OnNotificationEventHandler(object sender, object args)
+        {
+            try
+            {
+                DebugLogger.Log($"[NotificationListener] *** СОБЫТИЕ ПОЛУЧЕНО! ***");
+                DebugLogger.Log($"[NotificationListener] Sender: {sender?.GetType().Name ?? "null"}");
+                DebugLogger.Log($"[NotificationListener] Args: {args?.GetType().FullName ?? "null"}");
+
+                ProcessEventArgs(args);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[NotificationListener] Ошибка в OnNotificationEventHandler", ex);
+            }
         }
 
         /// <summary>
@@ -508,58 +589,80 @@ namespace IPS_Notif.Services
                 var argsType = args.GetType();
                 DebugLogger.Log($"[NotificationListener] Тип аргументов: {argsType.FullName}");
 
-                // Логируем все свойства
-                foreach (var prop in argsType.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+                // Логируем все свойства и поля
+                DebugLogger.Log("[NotificationListener] Свойства:");
+                foreach (var prop in argsType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                 {
                     try
                     {
                         var value = prop.GetValue(args);
-                        DebugLogger.Log($"[NotificationListener]   {prop.Name}: {value}");
+                        var valueStr = value?.ToString() ?? "null";
+                        if (value is Array arr)
+                        {
+                            valueStr = $"Array[{arr.Length}]: {string.Join(", ", arr.Cast<object>().Take(5))}";
+                        }
+                        DebugLogger.Log($"  {prop.Name}: {valueStr}");
                     }
                     catch { }
                 }
 
-                // Ищем ObjectIds или ObjectId
-                var objectIdsProp = argsType.GetProperty("ObjectIds") ?? argsType.GetProperty("ObjectIDs");
-                var objectIdProp = argsType.GetProperty("ObjectId") ?? argsType.GetProperty("ObjectID");
-                var itemsCountProp = argsType.GetProperty("ItemsCount");
+                DebugLogger.Log("[NotificationListener] Поля:");
+                foreach (var field in argsType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    try
+                    {
+                        var value = field.GetValue(args);
+                        var valueStr = value?.ToString() ?? "null";
+                        if (value is Array arr)
+                        {
+                            valueStr = $"Array[{arr.Length}]: {string.Join(", ", arr.Cast<object>().Take(5))}";
+                        }
+                        DebugLogger.Log($"  {field.Name}: {valueStr}");
+                    }
+                    catch { }
+                }
 
+                // Ищем ObjectIds, ObjectId, или Items в разных вариантах
                 long[] objectIds = null;
 
-                // Пробуем получить массив ObjectIds
-                if (objectIdsProp != null)
+                // Список возможных имён свойств/полей с ID объектов
+                var idPropertyNames = new[] { "ObjectIds", "ObjectIDs", "ObjectId", "ObjectID", "Ids", "IDs", "Items", "objects", "_objectIds", "_ids" };
+
+                foreach (var propName in idPropertyNames)
                 {
-                    var value = objectIdsProp.GetValue(args);
-                    if (value is long[] ids)
+                    // Пробуем свойства
+                    var prop = argsType.GetProperty(propName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (prop != null)
                     {
-                        objectIds = ids;
-                    }
-                    else if (value is IEnumerable<long> enumIds)
-                    {
-                        objectIds = new List<long>(enumIds).ToArray();
-                    }
-                    else if (value is Array arr)
-                    {
-                        objectIds = new long[arr.Length];
-                        for (int i = 0; i < arr.Length; i++)
+                        objectIds = ExtractObjectIds(prop.GetValue(args));
+                        if (objectIds != null && objectIds.Length > 0)
                         {
-                            objectIds[i] = Convert.ToInt64(arr.GetValue(i));
+                            DebugLogger.Log($"[NotificationListener] Найдено через свойство {propName}: {objectIds.Length} ID");
+                            break;
+                        }
+                    }
+
+                    // Пробуем поля
+                    var field = argsType.GetField(propName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (field != null)
+                    {
+                        objectIds = ExtractObjectIds(field.GetValue(args));
+                        if (objectIds != null && objectIds.Length > 0)
+                        {
+                            DebugLogger.Log($"[NotificationListener] Найдено через поле {propName}: {objectIds.Length} ID");
+                            break;
                         }
                     }
                 }
-                // Пробуем получить одиночный ObjectId
-                else if (objectIdProp != null)
-                {
-                    var value = objectIdProp.GetValue(args);
-                    if (value != null)
-                    {
-                        objectIds = new[] { Convert.ToInt64(value) };
-                    }
-                }
+
+                // Проверяем EventName
+                var eventNameProp = argsType.GetProperty("EventName");
+                string eventName = eventNameProp?.GetValue(args)?.ToString() ?? "";
+                DebugLogger.Log($"[NotificationListener] EventName: '{eventName}'");
 
                 if (objectIds != null && objectIds.Length > 0)
                 {
-                    DebugLogger.Log($"[NotificationListener] Получено {objectIds.Length} ID объектов");
+                    DebugLogger.Log($"[NotificationListener] Обрабатываем {objectIds.Length} ID: {string.Join(", ", objectIds.Take(10))}");
 
                     // Обрабатываем асинхронно с задержкой (чтобы не конфликтовать с IPS)
                     ThreadPool.QueueUserWorkItem(_ =>
@@ -570,9 +673,10 @@ namespace IPS_Notif.Services
                 }
                 else
                 {
-                    DebugLogger.Log("[NotificationListener] ObjectIds не найдены в аргументах");
+                    DebugLogger.Log("[NotificationListener] ObjectIds не найдены в аргументах события");
 
-                    // Если есть ItemsCount - логируем
+                    // Логируем ItemsCount если есть
+                    var itemsCountProp = argsType.GetProperty("ItemsCount");
                     if (itemsCountProp != null)
                     {
                         var count = itemsCountProp.GetValue(args);
@@ -584,6 +688,49 @@ namespace IPS_Notif.Services
             {
                 DebugLogger.LogError("[NotificationListener] Ошибка обработки аргументов", ex);
             }
+        }
+
+        /// <summary>
+        /// Извлечь массив long[] из разных типов данных
+        /// </summary>
+        private long[] ExtractObjectIds(object value)
+        {
+            if (value == null) return null;
+
+            try
+            {
+                if (value is long[] longArr)
+                    return longArr;
+
+                if (value is int[] intArr)
+                    return intArr.Select(i => (long)i).ToArray();
+
+                if (value is IEnumerable<long> enumLong)
+                    return enumLong.ToArray();
+
+                if (value is IEnumerable<int> enumInt)
+                    return enumInt.Select(i => (long)i).ToArray();
+
+                if (value is Array arr && arr.Length > 0)
+                {
+                    var result = new long[arr.Length];
+                    for (int i = 0; i < arr.Length; i++)
+                    {
+                        result[i] = Convert.ToInt64(arr.GetValue(i));
+                    }
+                    return result;
+                }
+
+                // Если это одиночное значение
+                if (value is long l)
+                    return new[] { l };
+
+                if (value is int ii)
+                    return new[] { (long)ii };
+            }
+            catch { }
+
+            return null;
         }
 
         /// <summary>
