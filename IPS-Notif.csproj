@@ -80,9 +80,6 @@
   <ItemGroup>
     <Compile Include="Constants\MailGuids.cs" />
     <Compile Include="Entities\NotificationItem.cs" />
-    <Compile Include="Data\NotificationRepository.cs" />
-    <Compile Include="Data\ReadStateStore.cs" />
-    <Compile Include="Services\NotificationListener.cs" />
     <Compile Include="Services\MailPollingService.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Helpers\DebugLogger.cs" />

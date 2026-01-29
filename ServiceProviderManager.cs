@@ -14,12 +14,7 @@ namespace IPS_Notif
         public static IServiceProvider ServiceProvider { get; private set; }
 
         /// <summary>
-        /// Слушатель уведомлений
-        /// </summary>
-        public static NotificationListener NotificationListener { get; private set; }
-
-        /// <summary>
-        /// Сервис polling почты (наш собственный)
+        /// Сервис polling почты
         /// </summary>
         public static MailPollingService MailPollingService { get; private set; }
 
@@ -37,7 +32,6 @@ namespace IPS_Notif
 
             // Создаем сервисы
             SettingsService = new SettingsService();
-            NotificationListener = new NotificationListener();
             MailPollingService = new MailPollingService();
         }
 
@@ -46,9 +40,6 @@ namespace IPS_Notif
         /// </summary>
         public static void Dispose()
         {
-            NotificationListener?.Stop();
-            NotificationListener = null;
-
             MailPollingService?.Dispose();
             MailPollingService = null;
 
