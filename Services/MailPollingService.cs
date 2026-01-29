@@ -3,6 +3,7 @@ using System.Data;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
+using Intermech.Interfaces;
 using Intermech.Interfaces.Client;
 using Intermech.Kernel.Search;
 using IPS_Notif.Helpers;
