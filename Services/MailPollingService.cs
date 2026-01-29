@@ -484,6 +484,9 @@ namespace IPS_Notif.Services
                         // 8. MailView UI - исследование UI компонентов
                         ExploreMailViewUI(assembly);
 
+                        // 9. InboxNode и INodeQuery - получение списка писем
+                        ExploreInboxNodeAndQuery(assembly);
+
                         break;
                     }
                 }
@@ -1157,6 +1160,396 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[MailViewUI]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование InboxNode и INodeQuery для получения списка писем
+        /// </summary>
+        private void ExploreInboxNodeAndQuery(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[InboxNode] === Исследование InboxNode и INodeQuery ===");
+
+                // 1. Находим тип InboxNode
+                var inboxNodeType = assembly.GetType("Intermech.Workflow.Client.InboxNode");
+                if (inboxNodeType == null)
+                {
+                    DebugLogger.Log("[InboxNode] Тип InboxNode не найден");
+                    return;
+                }
+
+                DebugLogger.Log($"[InboxNode] Тип найден: {inboxNodeType.FullName}");
+
+                // Методы InboxNode
+                DebugLogger.Log("[InboxNode] --- Методы InboxNode ---");
+                var methods = inboxNodeType.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var m in methods)
+                {
+                    if (m.DeclaringType == inboxNodeType)
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        var staticMod = m.IsStatic ? "static " : "";
+                        DebugLogger.Log($"[InboxNode]   {staticMod}{m.ReturnType.Name} {m.Name}({pars})");
+                    }
+                }
+
+                // Свойства InboxNode
+                DebugLogger.Log("[InboxNode] --- Свойства InboxNode ---");
+                var props = inboxNodeType.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                foreach (var p in props)
+                {
+                    if (p.DeclaringType == inboxNodeType)
+                    {
+                        var staticMod = p.GetMethod?.IsStatic == true ? "static " : "";
+                        DebugLogger.Log($"[InboxNode]   {staticMod}{p.PropertyType.Name} {p.Name}");
+                    }
+                }
+
+                // 2. Пробуем получить экземпляр InboxNode
+                object inboxNode = null;
+
+                // Способ 1: Статическое свойство Instance
+                var instanceProp = inboxNodeType.GetProperty("Instance", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                if (instanceProp != null)
+                {
+                    inboxNode = instanceProp.GetValue(null);
+                    DebugLogger.Log($"[InboxNode] Instance получен через свойство: {inboxNode != null}");
+                }
+
+                // Способ 2: Через MailNode
+                if (inboxNode == null)
+                {
+                    var mailNodeType = assembly.GetType("Intermech.Workflow.Client.MailNode");
+                    if (mailNodeType != null)
+                    {
+                        // Ищем статический метод или свойство для получения InboxNode
+                        var inboxProp = mailNodeType.GetProperty("Inbox", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (inboxProp != null)
+                        {
+                            inboxNode = inboxProp.GetValue(null);
+                            DebugLogger.Log($"[InboxNode] Получен через MailNode.Inbox: {inboxNode != null}");
+                        }
+                    }
+                }
+
+                // Способ 3: Создать экземпляр через конструктор
+                if (inboxNode == null)
+                {
+                    var constructors = inboxNodeType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    foreach (var ctor in constructors)
+                    {
+                        var ctorParams = ctor.GetParameters();
+                        DebugLogger.Log($"[InboxNode] Конструктор: ({string.Join(", ", Array.ConvertAll(ctorParams, p => $"{p.ParameterType.Name} {p.Name}"))})");
+
+                        // Пробуем конструктор без параметров
+                        if (ctorParams.Length == 0)
+                        {
+                            try
+                            {
+                                inboxNode = ctor.Invoke(null);
+                                DebugLogger.Log($"[InboxNode] Создан через конструктор без параметров: {inboxNode != null}");
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.Log($"[InboxNode] Ошибка конструктора: {ex.Message}");
+                            }
+                        }
+                    }
+                }
+
+                // 3. Если есть экземпляр - пробуем GetQuery
+                if (inboxNode != null)
+                {
+                    ExploreNodeQueryFromInstance(inboxNode, assembly);
+                }
+
+                // 4. Исследуем INodeQuery интерфейс
+                ExploreINodeQuery(assembly);
+
+                // 5. Исследуем MailBoxNode (базовый класс)
+                ExploreMailBoxNodeBase(assembly, inboxNodeType);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[InboxNode]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Попытка получить запрос из экземпляра узла
+        /// </summary>
+        private void ExploreNodeQueryFromInstance(object node, Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[NodeQuery] --- Получение INodeQuery из экземпляра ---");
+
+                var nodeType = node.GetType();
+
+                // Ищем метод GetQuery
+                var getQueryMethod = nodeType.GetMethod("GetQuery", BindingFlags.Instance | BindingFlags.Public);
+                if (getQueryMethod != null)
+                {
+                    DebugLogger.Log($"[NodeQuery] Найден метод GetQuery");
+
+                    // Получаем параметры
+                    var parameters = getQueryMethod.GetParameters();
+                    DebugLogger.Log($"[NodeQuery] Параметры: {string.Join(", ", Array.ConvertAll(parameters, p => $"{p.ParameterType.Name} {p.Name}"))}");
+
+                    // Если нужен ContentType - пробуем найти его
+                    if (parameters.Length == 1 && parameters[0].ParameterType.Name == "ContentType")
+                    {
+                        var contentTypeEnum = parameters[0].ParameterType;
+                        DebugLogger.Log($"[NodeQuery] ContentType enum: {contentTypeEnum.FullName}");
+
+                        // Выводим значения enum
+                        if (contentTypeEnum.IsEnum)
+                        {
+                            var names = Enum.GetNames(contentTypeEnum);
+                            var values = Enum.GetValues(contentTypeEnum);
+                            for (int i = 0; i < names.Length; i++)
+                            {
+                                DebugLogger.Log($"[NodeQuery]   ContentType.{names[i]} = {(int)values.GetValue(i)}");
+                            }
+
+                            // Пробуем вызвать с первым значением
+                            try
+                            {
+                                var firstValue = values.GetValue(0);
+                                var query = getQueryMethod.Invoke(node, new object[] { firstValue });
+                                if (query != null)
+                                {
+                                    DebugLogger.Log($"[NodeQuery] >>> GetQuery вернул: {query.GetType().Name}");
+                                    ExploreQueryObject(query);
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                DebugLogger.Log($"[NodeQuery] Ошибка вызова GetQuery: {ex.Message}");
+                            }
+                        }
+                    }
+                }
+
+                // Пробуем свойство NodeQuery
+                var nodeQueryProp = nodeType.GetProperty("NodeQuery", BindingFlags.Instance | BindingFlags.Public);
+                if (nodeQueryProp != null)
+                {
+                    var nodeQuery = nodeQueryProp.GetValue(node);
+                    if (nodeQuery != null)
+                    {
+                        DebugLogger.Log($"[NodeQuery] >>> NodeQuery свойство: {nodeQuery.GetType().Name}");
+                        ExploreQueryObject(nodeQuery);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[NodeQuery]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование объекта запроса
+        /// </summary>
+        private void ExploreQueryObject(object query)
+        {
+            try
+            {
+                var queryType = query.GetType();
+                DebugLogger.Log($"[Query] --- Исследование {queryType.Name} ---");
+
+                // Методы
+                var methods = queryType.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var m in methods)
+                {
+                    if (m.Name.Contains("Get") || m.Name.Contains("Select") ||
+                        m.Name.Contains("Execute") || m.Name.Contains("Read") ||
+                        m.Name.Contains("Fetch") || m.Name.Contains("Load") ||
+                        m.Name.Contains("Query") || m.Name.Contains("Data"))
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[Query]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+                }
+
+                // Свойства
+                var props = queryType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var p in props)
+                {
+                    if (p.PropertyType.Name.Contains("Collection") ||
+                        p.PropertyType.Name.Contains("List") ||
+                        p.PropertyType.Name.Contains("Data") ||
+                        p.PropertyType.Name.Contains("Table") ||
+                        p.Name.Contains("Count") ||
+                        p.Name.Contains("Result"))
+                    {
+                        try
+                        {
+                            var val = p.GetValue(query);
+                            DebugLogger.Log($"[Query]   {p.Name} = {val}");
+                        }
+                        catch
+                        {
+                            DebugLogger.Log($"[Query]   property {p.PropertyType.Name} {p.Name}");
+                        }
+                    }
+                }
+
+                // Пробуем выполнить запрос
+                var selectMethod = queryType.GetMethod("Select", BindingFlags.Instance | BindingFlags.Public);
+                if (selectMethod != null)
+                {
+                    var selectParams = selectMethod.GetParameters();
+                    DebugLogger.Log($"[Query] Найден метод Select({string.Join(", ", Array.ConvertAll(selectParams, p => $"{p.ParameterType.Name}"))})");
+
+                    // Если без параметров или с nullable - пробуем вызвать
+                    if (selectParams.Length == 0)
+                    {
+                        try
+                        {
+                            var result = selectMethod.Invoke(query, null);
+                            if (result is DataTable dt)
+                            {
+                                DebugLogger.Log($"[Query] >>> Select вернул DataTable: {dt.Rows.Count} записей");
+                                LogDataTableSample(dt, "[Query]");
+                            }
+                            else if (result != null)
+                            {
+                                DebugLogger.Log($"[Query] >>> Select вернул: {result.GetType().Name}");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            DebugLogger.Log($"[Query] Ошибка Select: {ex.Message}");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[Query]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Вывод примера данных из DataTable
+        /// </summary>
+        private void LogDataTableSample(DataTable dt, string prefix)
+        {
+            // Колонки
+            var cols = new System.Text.StringBuilder();
+            foreach (DataColumn col in dt.Columns)
+            {
+                if (cols.Length > 0) cols.Append(", ");
+                cols.Append(col.ColumnName);
+                if (cols.Length > 200) { cols.Append("..."); break; }
+            }
+            DebugLogger.Log($"{prefix} Колонки: {cols}");
+
+            // Первые 5 записей
+            for (int i = 0; i < Math.Min(5, dt.Rows.Count); i++)
+            {
+                var row = dt.Rows[i];
+                var vals = new System.Text.StringBuilder();
+                for (int j = 0; j < Math.Min(5, dt.Columns.Count); j++)
+                {
+                    if (vals.Length > 0) vals.Append(" | ");
+                    var val = row[j]?.ToString() ?? "null";
+                    if (val.Length > 30) val = val.Substring(0, 30) + "...";
+                    vals.Append($"{dt.Columns[j].ColumnName}={val}");
+                }
+                DebugLogger.Log($"{prefix}   [{i}] {vals}");
+            }
+        }
+
+        /// <summary>
+        /// Исследование интерфейса INodeQuery
+        /// </summary>
+        private void ExploreINodeQuery(Assembly assembly)
+        {
+            try
+            {
+                DebugLogger.Log("[INodeQuery] === Исследование INodeQuery ===");
+
+                // Ищем интерфейс в Navigator
+                Type iNodeQueryType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (asm.GetName().Name == "Intermech.Navigator")
+                    {
+                        iNodeQueryType = asm.GetType("Intermech.Navigator.Interfaces.INodeQuery");
+                        if (iNodeQueryType == null)
+                            iNodeQueryType = asm.GetType("Intermech.Navigator.INodeQuery");
+                        break;
+                    }
+                }
+
+                if (iNodeQueryType != null)
+                {
+                    DebugLogger.Log($"[INodeQuery] Интерфейс найден: {iNodeQueryType.FullName}");
+
+                    // Методы
+                    var methods = iNodeQueryType.GetMethods();
+                    foreach (var m in methods)
+                    {
+                        var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                        DebugLogger.Log($"[INodeQuery]   {m.ReturnType.Name} {m.Name}({pars})");
+                    }
+
+                    // Свойства
+                    var props = iNodeQueryType.GetProperties();
+                    foreach (var p in props)
+                    {
+                        DebugLogger.Log($"[INodeQuery]   property {p.PropertyType.Name} {p.Name}");
+                    }
+                }
+                else
+                {
+                    DebugLogger.Log("[INodeQuery] Интерфейс не найден в Navigator");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[INodeQuery]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование базового класса MailBoxNode
+        /// </summary>
+        private void ExploreMailBoxNodeBase(Assembly assembly, Type inboxNodeType)
+        {
+            try
+            {
+                DebugLogger.Log("[MailBoxNodeBase] === Базовые классы InboxNode ===");
+
+                var baseType = inboxNodeType.BaseType;
+                while (baseType != null && baseType != typeof(object))
+                {
+                    DebugLogger.Log($"[MailBoxNodeBase] {baseType.Name}");
+
+                    // Интересные методы базового класса
+                    var methods = baseType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                    foreach (var m in methods)
+                    {
+                        if (m.Name.Contains("Get") || m.Name.Contains("Query") ||
+                            m.Name.Contains("Select") || m.Name.Contains("Load") ||
+                            m.Name.Contains("Child") || m.Name.Contains("Data"))
+                        {
+                            var pars = string.Join(", ", Array.ConvertAll(m.GetParameters(), p => $"{p.ParameterType.Name} {p.Name}"));
+                            DebugLogger.Log($"[MailBoxNodeBase]   {m.ReturnType.Name} {m.Name}({pars})");
+                        }
+                    }
+
+                    baseType = baseType.BaseType;
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[MailBoxNodeBase]", ex);
             }
         }
 
