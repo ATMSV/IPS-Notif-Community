@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -1318,18 +1319,23 @@ namespace IPS_Notif.Services
                             }
 
                             // Пробуем вызвать с NonFolders (2) - письма это не папки
+                            DebugLogger.Log("[NodeQuery] Ищем NonFolders в enum...");
                             object nonFoldersValue = null;
                             for (int i = 0; i < names.Length; i++)
                             {
                                 if (names[i] == "NonFolders")
                                 {
                                     nonFoldersValue = values.GetValue(i);
+                                    DebugLogger.Log($"[NodeQuery] NonFolders найден: {nonFoldersValue}");
                                     break;
                                 }
                             }
 
                             if (nonFoldersValue == null)
+                            {
+                                DebugLogger.Log("[NodeQuery] NonFolders не найден, используем fallback = 2");
                                 nonFoldersValue = Enum.ToObject(contentTypeEnum, 2); // Fallback
+                            }
 
                             DebugLogger.Log($"[NodeQuery] Вызываем GetQuery с ContentType.NonFolders ({nonFoldersValue})...");
                             try
@@ -1339,6 +1345,9 @@ namespace IPS_Notif.Services
                                 {
                                     DebugLogger.Log($"[NodeQuery] >>> GetQuery вернул: {query.GetType().FullName}");
                                     ExploreQueryObject(query);
+
+                                    // Пробуем выполнить Select на query
+                                    TryExecuteQuerySelect(query);
                                 }
                                 else
                                 {
@@ -1649,6 +1658,200 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[INodeQuery]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Попытка выполнить Select на INodeQuery
+        /// </summary>
+        private void TryExecuteQuerySelect(object query)
+        {
+            try
+            {
+                DebugLogger.Log("[QuerySelect] === Попытка выполнить Select ===");
+
+                var queryType = query.GetType();
+
+                // Ищем метод Select с различными сигнатурами
+                var selectMethods = queryType.GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                    .Where(m => m.Name == "Select")
+                    .ToArray();
+
+                DebugLogger.Log($"[QuerySelect] Найдено методов Select: {selectMethods.Length}");
+
+                foreach (var selectMethod in selectMethods)
+                {
+                    var pars = selectMethod.GetParameters();
+                    DebugLogger.Log($"[QuerySelect]   Select({string.Join(", ", pars.Select(p => $"{p.ParameterType.Name} {p.Name}"))}) -> {selectMethod.ReturnType.Name}");
+                }
+
+                // Пробуем Select без параметров
+                var selectNoParams = selectMethods.FirstOrDefault(m => m.GetParameters().Length == 0);
+                if (selectNoParams != null)
+                {
+                    DebugLogger.Log("[QuerySelect] Вызываем Select() без параметров...");
+                    try
+                    {
+                        var result = selectNoParams.Invoke(query, null);
+                        ProcessSelectResult(result, "[QuerySelect]");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[QuerySelect] Ошибка Select(): {ex.Message}");
+                        if (ex.InnerException != null)
+                            DebugLogger.Log($"[QuerySelect] Inner: {ex.InnerException.Message}");
+                    }
+                }
+
+                // Пробуем Select с DBRecordSetParams
+                var selectWithParams = selectMethods.FirstOrDefault(m =>
+                {
+                    var pars = m.GetParameters();
+                    return pars.Length == 1 && pars[0].ParameterType.Name == "DBRecordSetParams";
+                });
+
+                if (selectWithParams != null)
+                {
+                    DebugLogger.Log("[QuerySelect] Вызываем Select(DBRecordSetParams) с null...");
+                    try
+                    {
+                        var result = selectWithParams.Invoke(query, new object[] { null });
+                        ProcessSelectResult(result, "[QuerySelect DBParams null]");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[QuerySelect] Ошибка Select(null): {ex.Message}");
+                    }
+
+                    // Пробуем с пустыми параметрами
+                    DebugLogger.Log("[QuerySelect] Пробуем с DBRecordSetParams(null, null, null, null)...");
+                    try
+                    {
+                        var dbParams = new DBRecordSetParams(null, null, null, null);
+                        var result = selectWithParams.Invoke(query, new object[] { dbParams });
+                        ProcessSelectResult(result, "[QuerySelect DBParams empty]");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[QuerySelect] Ошибка Select(empty): {ex.Message}");
+                    }
+                }
+
+                // Ищем метод GetData или ExecuteQuery
+                var getDataMethod = queryType.GetMethod("GetData", BindingFlags.Instance | BindingFlags.Public);
+                if (getDataMethod != null)
+                {
+                    var pars = getDataMethod.GetParameters();
+                    DebugLogger.Log($"[QuerySelect] Найден GetData({string.Join(", ", pars.Select(p => p.ParameterType.Name))})");
+                }
+
+                // Ищем свойство Data или Result
+                var dataProp = queryType.GetProperty("Data");
+                if (dataProp != null)
+                {
+                    DebugLogger.Log($"[QuerySelect] Найдено свойство Data: {dataProp.PropertyType.Name}");
+                    try
+                    {
+                        var data = dataProp.GetValue(query);
+                        ProcessSelectResult(data, "[QuerySelect Data prop]");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[QuerySelect] Ошибка чтения Data: {ex.Message}");
+                    }
+                }
+
+                // Смотрим все публичные свойства
+                DebugLogger.Log("[QuerySelect] --- Все публичные свойства query ---");
+                var allProps = queryType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var p in allProps)
+                {
+                    try
+                    {
+                        var val = p.GetValue(query);
+                        string valStr = val?.ToString() ?? "null";
+                        if (valStr.Length > 50) valStr = valStr.Substring(0, 50) + "...";
+                        DebugLogger.Log($"[QuerySelect]   {p.Name} = {valStr}");
+                    }
+                    catch
+                    {
+                        DebugLogger.Log($"[QuerySelect]   {p.Name} = (error reading)");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[QuerySelect]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Обработка результата Select
+        /// </summary>
+        private void ProcessSelectResult(object result, string prefix)
+        {
+            if (result == null)
+            {
+                DebugLogger.Log($"{prefix} Результат: null");
+                return;
+            }
+
+            DebugLogger.Log($"{prefix} Результат типа: {result.GetType().FullName}");
+
+            if (result is DataTable dt)
+            {
+                DebugLogger.Log($"{prefix} >>> DataTable: {dt.Rows.Count} записей, {dt.Columns.Count} колонок");
+                LogDataTableSample(dt, prefix);
+
+                // Если есть записи - пробуем понять структуру письма
+                if (dt.Rows.Count > 0)
+                {
+                    DebugLogger.Log($"{prefix} === СТРУКТУРА ПИСЬМА (первая запись) ===");
+                    var row = dt.Rows[0];
+                    for (int i = 0; i < dt.Columns.Count; i++)
+                    {
+                        var col = dt.Columns[i];
+                        var val = row[i];
+                        string valStr = val?.ToString() ?? "null";
+                        if (valStr.Length > 100) valStr = valStr.Substring(0, 100) + "...";
+                        DebugLogger.Log($"{prefix}   [{i}] {col.ColumnName} ({col.DataType.Name}) = {valStr}");
+                    }
+                }
+            }
+            else if (result is System.Collections.IEnumerable enumerable && !(result is string))
+            {
+                int count = 0;
+                foreach (var item in enumerable)
+                {
+                    if (count == 0)
+                        DebugLogger.Log($"{prefix} >>> IEnumerable, тип элемента: {item?.GetType().Name ?? "null"}");
+
+                    if (count < 3 && item != null)
+                    {
+                        DebugLogger.Log($"{prefix}   [{count}] {item}");
+
+                        // Исследуем свойства элемента
+                        var itemType = item.GetType();
+                        var itemProps = itemType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                        foreach (var p in itemProps.Take(10))
+                        {
+                            try
+                            {
+                                var val = p.GetValue(item);
+                                string valStr = val?.ToString() ?? "null";
+                                if (valStr.Length > 50) valStr = valStr.Substring(0, 50) + "...";
+                                DebugLogger.Log($"{prefix}       {p.Name} = {valStr}");
+                            }
+                            catch { }
+                        }
+                    }
+                    count++;
+                }
+                DebugLogger.Log($"{prefix} >>> Всего элементов: {count}");
+            }
+            else
+            {
+                DebugLogger.Log($"{prefix} >>> Значение: {result}");
             }
         }
 
