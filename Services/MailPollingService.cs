@@ -2294,8 +2294,8 @@ namespace IPS_Notif.Services
 
                         // Дата создания
                         var dateAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_DATE));
-                        if (dateAttr != null && dateAttr.AsDateTime.HasValue)
-                            info.CreatedDate = dateAttr.AsDateTime.Value;
+                        if (dateAttr != null && dateAttr.AsDateTime != DateTime.MinValue)
+                            info.CreatedDate = dateAttr.AsDateTime;
 
                         // Текст
                         var bodyAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_BODY));
