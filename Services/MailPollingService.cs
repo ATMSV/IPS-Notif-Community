@@ -2306,61 +2306,44 @@ namespace IPS_Notif.Services
 
                     DebugLogger.Log($"[LoadMailDetails] Объект: NameInMessages={obj.NameInMessages}, ObjectType={obj.ObjectType}");
 
-                    // Исследуем все атрибуты объекта
+                    // Читаем атрибуты письма/задачи
                     try
                     {
-                        DebugLogger.Log("[LoadMailDetails] --- Все атрибуты объекта ---");
-                        var attributes = obj.Attributes;
-                        if (attributes != null)
+                        // Процесс (название задачи) - основной атрибут для Body
+                        var processAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_PROCESS));
+                        if (processAttr != null && !string.IsNullOrEmpty(processAttr.AsString))
                         {
-                            foreach (IDBAttribute attr in attributes)
-                            {
-                                try
-                                {
-                                    string valStr = attr.AsString ?? "(null)";
-                                    if (valStr.Length > 100) valStr = valStr.Substring(0, 100) + "...";
-                                    DebugLogger.Log($"[LoadMailDetails]   {attr.AttributeName} = {valStr}");
-
-                                    // Ищем атрибут "Процесс" или похожий для Body
-                                    string attrNameLower = (attr.AttributeName ?? "").ToLower();
-                                    if (attrNameLower.Contains("процесс") || attrNameLower.Contains("тема") ||
-                                        attrNameLower.Contains("subject") || attrNameLower.Contains("сообщение"))
-                                    {
-                                        if (!string.IsNullOrEmpty(attr.AsString))
-                                        {
-                                            if (string.IsNullOrEmpty(info.Body))
-                                                info.Body = attr.AsString;
-                                        }
-                                    }
-                                }
-                                catch { }
-                            }
+                            info.Body = processAttr.AsString;
+                            DebugLogger.Log($"[LoadMailDetails] Процесс: {info.Body}");
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        DebugLogger.Log($"[LoadMailDetails] Ошибка перебора атрибутов: {ex.Message}");
-                    }
 
-                    // Пробуем прочитать стандартные атрибуты почты
-                    try
-                    {
-                        // Тема
+                        // Тема (для почтовых сообщений)
                         var subjectAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_SUBJECT));
                         if (subjectAttr != null && !string.IsNullOrEmpty(subjectAttr.AsString))
+                        {
                             info.Caption = subjectAttr.AsString;
+                            DebugLogger.Log($"[LoadMailDetails] Тема: {info.Caption}");
+                        }
+
+                        // Текст сообщения (для почтовых сообщений)
+                        var bodyAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_BODY));
+                        if (bodyAttr != null && !string.IsNullOrEmpty(bodyAttr.AsString))
+                        {
+                            // Если Body ещё пуст, используем текст сообщения
+                            if (string.IsNullOrEmpty(info.Body))
+                                info.Body = bodyAttr.AsString;
+                            DebugLogger.Log($"[LoadMailDetails] Сообщение: {bodyAttr.AsString}");
+                        }
 
                         // Дата создания
                         var dateAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_DATE));
                         if (dateAttr != null && dateAttr.AsDateTime != DateTime.MinValue)
+                        {
                             info.CreatedDate = dateAttr.AsDateTime;
+                            DebugLogger.Log($"[LoadMailDetails] Дата: {info.CreatedDate}");
+                        }
 
-                        // Текст
-                        var bodyAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_BODY));
-                        if (bodyAttr != null && !string.IsNullOrEmpty(bodyAttr.AsString))
-                            info.Body = bodyAttr.AsString;
-
-                        DebugLogger.Log($"[LoadMailDetails] Итого: Caption={info.Caption}, Body={info.Body}, Date={info.CreatedDate}");
+                        DebugLogger.Log($"[LoadMailDetails] Итого: Caption={info.Caption}, Body={info.Body}");
                     }
                     catch (Exception ex)
                     {

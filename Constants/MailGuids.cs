@@ -78,5 +78,10 @@ namespace IPS_Notif.Constants
         /// Вложения (целое число - количество)
         /// </summary>
         public const string ATTR_ATTACHMENTS = "cad002d7-306c-11d8-b4e9-00304f19f545";
+
+        /// <summary>
+        /// Процесс (название/описание задачи)
+        /// </summary>
+        public const string ATTR_PROCESS = "cad002ce-306c-11d8-b4e9-00304f19f545";
     }
 }
