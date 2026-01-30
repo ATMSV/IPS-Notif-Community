@@ -148,7 +148,6 @@ namespace IPS_Notif
         {
             try
             {
-                // Получаем CheckMailService
                 var workflowAssembly = AppDomain.CurrentDomain.GetAssemblies()
                     .FirstOrDefault(a => a.GetName().Name == "Intermech.Workflow.Client");
 
@@ -165,16 +164,73 @@ namespace IPS_Notif
                     return;
                 }
 
-                // Получаем экземпляр через ServiceProvider
-                var checkMailService = _serviceProvider?.GetService(checkMailServiceType);
+                object checkMailService = null;
+
+                // Способ 1: Через ServiceProvider
+                checkMailService = _serviceProvider?.GetService(checkMailServiceType);
+
+                // Способ 2: Ищем статическое свойство Instance или Default
                 if (checkMailService == null)
                 {
-                    DebugLogger.Log("[OpenMailView] CheckMailService не получен из ServiceProvider");
+                    var instanceProp = checkMailServiceType.GetProperty("Instance",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
+                    if (instanceProp != null)
+                    {
+                        checkMailService = instanceProp.GetValue(null);
+                        DebugLogger.Log("[OpenMailView] Получен через Instance");
+                    }
+                }
+
+                // Способ 3: Ищем статическое поле
+                if (checkMailService == null)
+                {
+                    var fields = checkMailServiceType.GetFields(
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+                    foreach (var field in fields)
+                    {
+                        if (field.FieldType == checkMailServiceType || field.FieldType.Name.Contains("CheckMail"))
+                        {
+                            checkMailService = field.GetValue(null);
+                            if (checkMailService != null)
+                            {
+                                DebugLogger.Log($"[OpenMailView] Получен через поле {field.Name}");
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Способ 4: Создаём новый экземпляр и вызываем статический метод
+                if (checkMailService == null)
+                {
+                    // Пробуем вызвать GoToMail как статический метод
+                    var goToMailStatic = checkMailServiceType.GetMethod("GoToMail",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
+                    if (goToMailStatic != null)
+                    {
+                        goToMailStatic.Invoke(null, null);
+                        DebugLogger.Log("[OpenMailView] GoToMail() вызван как статический метод");
+                        return;
+                    }
+
+                    // Пробуем создать экземпляр
+                    var ctor = checkMailServiceType.GetConstructor(Type.EmptyTypes);
+                    if (ctor != null)
+                    {
+                        checkMailService = ctor.Invoke(null);
+                        DebugLogger.Log("[OpenMailView] Создан новый экземпляр");
+                    }
+                }
+
+                if (checkMailService == null)
+                {
+                    DebugLogger.Log("[OpenMailView] Не удалось получить CheckMailService");
                     return;
                 }
 
                 // Вызываем GoToMail()
-                var goToMailMethod = checkMailServiceType.GetMethod("GoToMail");
+                var goToMailMethod = checkMailServiceType.GetMethod("GoToMail",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
                 if (goToMailMethod != null)
                 {
                     goToMailMethod.Invoke(checkMailService, null);
