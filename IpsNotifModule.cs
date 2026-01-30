@@ -280,8 +280,8 @@ namespace IPS_Notif
                 var testNotification = new NotificationItem
                 {
                     ObjectId = 0,
-                    Subject = "IPS-Notif v2 загружен",
-                    Body = "Упрощённый модуль уведомлений. Проверьте логи для API исследования.",
+                    Subject = "Уведомления активны",
+                    Body = "Модуль уведомлений IPS-Notif успешно запущен",
                     CreatedDate = DateTime.Now,
                     SenderName = "IPS-Notif"
                 };

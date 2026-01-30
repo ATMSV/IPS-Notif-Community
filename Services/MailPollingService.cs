@@ -2188,8 +2188,28 @@ namespace IPS_Notif.Services
                             // Фильтруем только непрочитанные
                             if (mailInfo.RecipStatus != "Read")
                             {
+                                // Загружаем полные детали из объекта
+                                if (mailInfo.ObjectId > 0)
+                                {
+                                    var details = LoadMailDetails(mailInfo.ObjectId);
+                                    if (details != null)
+                                    {
+                                        // Используем Caption из деталей если он лучше
+                                        if (!string.IsNullOrEmpty(details.Caption) && details.Caption != mailInfo.Caption)
+                                            mailInfo.Caption = details.Caption;
+
+                                        // Заполняем Body
+                                        if (!string.IsNullOrEmpty(details.Body))
+                                            mailInfo.Body = details.Body;
+
+                                        // Дата
+                                        if (details.CreatedDate != DateTime.MinValue)
+                                            mailInfo.CreatedDate = details.CreatedDate;
+                                    }
+                                }
+
                                 result.Add(mailInfo);
-                                DebugLogger.Log($"[GetUnreadMails] Добавлено: {mailInfo.Caption} (Status: {mailInfo.RecipStatus})");
+                                DebugLogger.Log($"[GetUnreadMails] Добавлено: {mailInfo.Caption} | Body: {mailInfo.Body} (Status: {mailInfo.RecipStatus})");
                             }
                         }
                     }
@@ -2284,13 +2304,51 @@ namespace IPS_Notif.Services
                         ObjectTypeId = obj.ObjectType
                     };
 
-                    // Пробуем прочитать атрибуты (может не сработать для всех типов)
+                    DebugLogger.Log($"[LoadMailDetails] Объект: NameInMessages={obj.NameInMessages}, ObjectType={obj.ObjectType}");
+
+                    // Исследуем все атрибуты объекта
+                    try
+                    {
+                        DebugLogger.Log("[LoadMailDetails] --- Все атрибуты объекта ---");
+                        var attributes = obj.Attributes;
+                        if (attributes != null)
+                        {
+                            foreach (IDBAttribute attr in attributes)
+                            {
+                                try
+                                {
+                                    string valStr = attr.AsString ?? "(null)";
+                                    if (valStr.Length > 100) valStr = valStr.Substring(0, 100) + "...";
+                                    DebugLogger.Log($"[LoadMailDetails]   {attr.AttributeName} = {valStr}");
+
+                                    // Ищем атрибут "Процесс" или похожий для Body
+                                    string attrNameLower = (attr.AttributeName ?? "").ToLower();
+                                    if (attrNameLower.Contains("процесс") || attrNameLower.Contains("тема") ||
+                                        attrNameLower.Contains("subject") || attrNameLower.Contains("сообщение"))
+                                    {
+                                        if (!string.IsNullOrEmpty(attr.AsString))
+                                        {
+                                            if (string.IsNullOrEmpty(info.Body))
+                                                info.Body = attr.AsString;
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[LoadMailDetails] Ошибка перебора атрибутов: {ex.Message}");
+                    }
+
+                    // Пробуем прочитать стандартные атрибуты почты
                     try
                     {
                         // Тема
                         var subjectAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_SUBJECT));
-                        if (subjectAttr != null)
-                            info.Caption = subjectAttr.AsString ?? info.Caption;
+                        if (subjectAttr != null && !string.IsNullOrEmpty(subjectAttr.AsString))
+                            info.Caption = subjectAttr.AsString;
 
                         // Дата создания
                         var dateAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_DATE));
@@ -2299,10 +2357,10 @@ namespace IPS_Notif.Services
 
                         // Текст
                         var bodyAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_BODY));
-                        if (bodyAttr != null)
-                            info.Body = bodyAttr.AsString ?? "";
+                        if (bodyAttr != null && !string.IsNullOrEmpty(bodyAttr.AsString))
+                            info.Body = bodyAttr.AsString;
 
-                        DebugLogger.Log($"[LoadMailDetails] Загружено: Caption={info.Caption}, Date={info.CreatedDate}");
+                        DebugLogger.Log($"[LoadMailDetails] Итого: Caption={info.Caption}, Body={info.Body}, Date={info.CreatedDate}");
                     }
                     catch (Exception ex)
                     {
