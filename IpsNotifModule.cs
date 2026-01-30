@@ -200,30 +200,61 @@ namespace IPS_Notif
             {
                 DebugLogger.Log($"[IpsNotifModule] Новых сообщений: {newCount}");
 
-                string subject;
-                string body;
+                // Пробуем получить детали непрочитанных писем
+                var polling = ServiceProviderManager.MailPollingService;
+                var unreadMails = polling?.GetUnreadMails(5);
 
-                if (newCount == 1)
+                if (unreadMails != null && unreadMails.Count > 0)
                 {
-                    subject = "Новое сообщение";
-                    body = "У вас есть непрочитанное сообщение";
+                    // Показываем уведомление для каждого нового письма (до 3)
+                    int shown = 0;
+                    foreach (var mail in unreadMails)
+                    {
+                        if (shown >= 3) break;
+
+                        var notification = new NotificationItem
+                        {
+                            ObjectId = mail.ObjectId,
+                            Subject = string.IsNullOrEmpty(mail.Caption) ? "Новое сообщение" : mail.Caption,
+                            Body = mail.Body ?? "",
+                            CreatedDate = mail.CreatedDate,
+                            SenderName = mail.SenderName ?? "IPS PLM"
+                        };
+
+                        ToastManager.Instance.Show(notification);
+                        shown++;
+
+                        DebugLogger.Log($"[IpsNotifModule] Toast показан: {notification.Subject}");
+                    }
                 }
                 else
                 {
-                    subject = $"Новых сообщений: {newCount}";
-                    body = "У вас есть непрочитанная почта";
+                    // Fallback - простое уведомление
+                    string subject;
+                    string body;
+
+                    if (newCount == 1)
+                    {
+                        subject = "Новое сообщение";
+                        body = "У вас есть непрочитанное сообщение";
+                    }
+                    else
+                    {
+                        subject = $"Новых сообщений: {newCount}";
+                        body = "У вас есть непрочитанная почта";
+                    }
+
+                    var notification = new NotificationItem
+                    {
+                        ObjectId = DateTime.Now.Ticks,
+                        Subject = subject,
+                        Body = body,
+                        CreatedDate = DateTime.Now,
+                        SenderName = "IPS PLM"
+                    };
+
+                    ToastManager.Instance.Show(notification);
                 }
-
-                var notification = new NotificationItem
-                {
-                    ObjectId = DateTime.Now.Ticks,
-                    Subject = subject,
-                    Body = body,
-                    CreatedDate = DateTime.Now,
-                    SenderName = "IPS PLM"
-                };
-
-                ToastManager.Instance.Show(notification);
             }
             catch (Exception ex)
             {

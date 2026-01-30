@@ -2090,9 +2090,256 @@ namespace IPS_Notif.Services
             }
         }
 
+        /// <summary>
+        /// Получить список непрочитанных писем с деталями
+        /// </summary>
+        public System.Collections.Generic.List<MailInfo> GetUnreadMails(int maxCount = 10)
+        {
+            var result = new System.Collections.Generic.List<MailInfo>();
+            try
+            {
+                DebugLogger.Log($"[GetUnreadMails] Получение до {maxCount} непрочитанных писем...");
+
+                // Находим InboxNode
+                var workflowAssembly = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => a.GetName().Name == "Intermech.Workflow.Client");
+
+                if (workflowAssembly == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] Сборка Intermech.Workflow.Client не найдена");
+                    return result;
+                }
+
+                var inboxNodeType = workflowAssembly.GetType("Intermech.Workflow.Client.InboxNode");
+                if (inboxNodeType == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] Тип InboxNode не найден");
+                    return result;
+                }
+
+                // Создаём InboxNode
+                var inboxNode = Activator.CreateInstance(inboxNodeType);
+                if (inboxNode == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] Не удалось создать InboxNode");
+                    return result;
+                }
+
+                // Получаем GetQuery метод
+                var getQueryMethod = inboxNodeType.GetMethod("GetQuery", BindingFlags.Instance | BindingFlags.Public);
+                if (getQueryMethod == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] Метод GetQuery не найден");
+                    return result;
+                }
+
+                // Получаем ContentType.NonFolders
+                var parameters = getQueryMethod.GetParameters();
+                if (parameters.Length != 1) return result;
+
+                var contentTypeEnum = parameters[0].ParameterType;
+                object nonFoldersValue = Enum.ToObject(contentTypeEnum, 2); // NonFolders = 2
+
+                // Вызываем GetQuery
+                var query = getQueryMethod.Invoke(inboxNode, new object[] { nonFoldersValue });
+                if (query == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] GetQuery вернул null");
+                    return result;
+                }
+
+                var queryType = query.GetType();
+
+                // Вызываем Execute
+                var executeMethod = queryType.GetMethod("Execute", new Type[] { typeof(object), typeof(int) });
+                if (executeMethod == null)
+                {
+                    DebugLogger.Log("[GetUnreadMails] Метод Execute не найден");
+                    return result;
+                }
+
+                executeMethod.Invoke(query, new object[] { null, maxCount });
+
+                // Получаем количество записей
+                var recordCountProp = queryType.GetProperty("RecordCount");
+                int recordCount = 0;
+                if (recordCountProp != null)
+                {
+                    recordCount = Convert.ToInt32(recordCountProp.GetValue(query));
+                }
+
+                DebugLogger.Log($"[GetUnreadMails] Получено записей: {recordCount}");
+
+                if (recordCount == 0) return result;
+
+                // Читаем записи
+                var getNodeIdMethod = queryType.GetMethod("GetRecordNodeID", new Type[] { typeof(int) });
+
+                for (int i = 0; i < recordCount; i++)
+                {
+                    try
+                    {
+                        var nodeId = getNodeIdMethod?.Invoke(query, new object[] { i });
+                        if (nodeId == null) continue;
+
+                        var mailInfo = ExtractMailInfo(nodeId);
+                        if (mailInfo != null)
+                        {
+                            // Фильтруем только непрочитанные
+                            if (mailInfo.RecipStatus != "Read")
+                            {
+                                result.Add(mailInfo);
+                                DebugLogger.Log($"[GetUnreadMails] Добавлено: {mailInfo.Caption} (Status: {mailInfo.RecipStatus})");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[GetUnreadMails] Ошибка чтения записи {i}: {ex.Message}");
+                    }
+                }
+
+                DebugLogger.Log($"[GetUnreadMails] Итого непрочитанных: {result.Count}");
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[GetUnreadMails]", ex);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Извлечение информации из MailNodeID
+        /// </summary>
+        private MailInfo ExtractMailInfo(object nodeId)
+        {
+            try
+            {
+                var nodeIdType = nodeId.GetType();
+                var info = new MailInfo();
+
+                // Читаем свойства через рефлексию
+                var props = nodeIdType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                foreach (var p in props)
+                {
+                    try
+                    {
+                        var val = p.GetValue(nodeId);
+                        switch (p.Name)
+                        {
+                            case "ObjectID":
+                                info.ObjectId = Convert.ToInt64(val ?? 0);
+                                break;
+                            case "ID":
+                                info.Id = Convert.ToInt64(val ?? 0);
+                                break;
+                            case "Caption":
+                                info.Caption = val?.ToString() ?? "";
+                                break;
+                            case "RecipStatus":
+                                info.RecipStatus = val?.ToString() ?? "";
+                                break;
+                            case "SenderStatus":
+                                info.SenderStatus = val?.ToString() ?? "";
+                                break;
+                            case "ObjectTypeID":
+                                info.ObjectTypeId = Convert.ToInt32(val ?? 0);
+                                break;
+                        }
+                    }
+                    catch { }
+                }
+
+                return info;
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[ExtractMailInfo] Ошибка: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Загрузка полных деталей письма по ObjectID
+        /// </summary>
+        public MailInfo LoadMailDetails(long objectId)
+        {
+            try
+            {
+                DebugLogger.Log($"[LoadMailDetails] Загрузка деталей объекта {objectId}...");
+
+                using (var keeper = new SessionKeeper())
+                {
+                    var obj = keeper.Session.GetObject(objectId);
+                    if (obj == null)
+                    {
+                        DebugLogger.Log($"[LoadMailDetails] Объект {objectId} не найден");
+                        return null;
+                    }
+
+                    var info = new MailInfo
+                    {
+                        ObjectId = objectId,
+                        Caption = obj.NameInMessages ?? "",
+                        ObjectTypeId = obj.ObjectType
+                    };
+
+                    // Пробуем прочитать атрибуты (может не сработать для всех типов)
+                    try
+                    {
+                        // Тема
+                        var subjectAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_SUBJECT));
+                        if (subjectAttr != null)
+                            info.Caption = subjectAttr.AsString ?? info.Caption;
+
+                        // Дата создания
+                        var dateAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_DATE));
+                        if (dateAttr != null && dateAttr.AsDateTime.HasValue)
+                            info.CreatedDate = dateAttr.AsDateTime.Value;
+
+                        // Текст
+                        var bodyAttr = obj.GetAttributeByGuid(new Guid(Constants.MailGuids.ATTR_BODY));
+                        if (bodyAttr != null)
+                            info.Body = bodyAttr.AsString ?? "";
+
+                        DebugLogger.Log($"[LoadMailDetails] Загружено: Caption={info.Caption}, Date={info.CreatedDate}");
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[LoadMailDetails] Ошибка чтения атрибутов: {ex.Message}");
+                    }
+
+                    return info;
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[LoadMailDetails]", ex);
+                return null;
+            }
+        }
+
         public void Dispose()
         {
             Stop();
         }
+    }
+
+    /// <summary>
+    /// Информация о письме
+    /// </summary>
+    public class MailInfo
+    {
+        public long ObjectId { get; set; }
+        public long Id { get; set; }
+        public string Caption { get; set; } = "";
+        public string Body { get; set; } = "";
+        public string RecipStatus { get; set; } = "";
+        public string SenderStatus { get; set; } = "";
+        public int ObjectTypeId { get; set; }
+        public DateTime CreatedDate { get; set; } = DateTime.Now;
+        public string SenderName { get; set; } = "IPS PLM";
+
+        public bool IsUnread => RecipStatus != "Read";
     }
 }
