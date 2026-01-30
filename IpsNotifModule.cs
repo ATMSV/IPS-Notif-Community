@@ -148,97 +148,15 @@ namespace IPS_Notif
         {
             try
             {
-                var workflowAssembly = AppDomain.CurrentDomain.GetAssemblies()
-                    .FirstOrDefault(a => a.GetName().Name == "Intermech.Workflow.Client");
-
-                if (workflowAssembly == null)
+                // Используем MailPollingService который уже имеет CheckMailService
+                var polling = ServiceProviderManager.MailPollingService;
+                if (polling != null)
                 {
-                    DebugLogger.Log("[OpenMailView] Сборка Intermech.Workflow.Client не найдена");
-                    return;
-                }
-
-                var checkMailServiceType = workflowAssembly.GetType("Intermech.Workflow.Client.CheckMailService");
-                if (checkMailServiceType == null)
-                {
-                    DebugLogger.Log("[OpenMailView] Тип CheckMailService не найден");
-                    return;
-                }
-
-                object checkMailService = null;
-
-                // Способ 1: Через ServiceProvider
-                checkMailService = _serviceProvider?.GetService(checkMailServiceType);
-
-                // Способ 2: Ищем статическое свойство Instance или Default
-                if (checkMailService == null)
-                {
-                    var instanceProp = checkMailServiceType.GetProperty("Instance",
-                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
-                    if (instanceProp != null)
-                    {
-                        checkMailService = instanceProp.GetValue(null);
-                        DebugLogger.Log("[OpenMailView] Получен через Instance");
-                    }
-                }
-
-                // Способ 3: Ищем статическое поле
-                if (checkMailService == null)
-                {
-                    var fields = checkMailServiceType.GetFields(
-                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-                    foreach (var field in fields)
-                    {
-                        if (field.FieldType == checkMailServiceType || field.FieldType.Name.Contains("CheckMail"))
-                        {
-                            checkMailService = field.GetValue(null);
-                            if (checkMailService != null)
-                            {
-                                DebugLogger.Log($"[OpenMailView] Получен через поле {field.Name}");
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                // Способ 4: Создаём новый экземпляр и вызываем статический метод
-                if (checkMailService == null)
-                {
-                    // Пробуем вызвать GoToMail как статический метод
-                    var goToMailStatic = checkMailServiceType.GetMethod("GoToMail",
-                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
-                    if (goToMailStatic != null)
-                    {
-                        goToMailStatic.Invoke(null, null);
-                        DebugLogger.Log("[OpenMailView] GoToMail() вызван как статический метод");
-                        return;
-                    }
-
-                    // Пробуем создать экземпляр
-                    var ctor = checkMailServiceType.GetConstructor(Type.EmptyTypes);
-                    if (ctor != null)
-                    {
-                        checkMailService = ctor.Invoke(null);
-                        DebugLogger.Log("[OpenMailView] Создан новый экземпляр");
-                    }
-                }
-
-                if (checkMailService == null)
-                {
-                    DebugLogger.Log("[OpenMailView] Не удалось получить CheckMailService");
-                    return;
-                }
-
-                // Вызываем GoToMail()
-                var goToMailMethod = checkMailServiceType.GetMethod("GoToMail",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
-                if (goToMailMethod != null)
-                {
-                    goToMailMethod.Invoke(checkMailService, null);
-                    DebugLogger.Log("[OpenMailView] GoToMail() вызван успешно");
+                    polling.GoToMail();
                 }
                 else
                 {
-                    DebugLogger.Log("[OpenMailView] Метод GoToMail не найден");
+                    DebugLogger.Log("[OpenMailView] MailPollingService не доступен");
                 }
             }
             catch (Exception ex)

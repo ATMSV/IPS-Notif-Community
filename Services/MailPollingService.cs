@@ -2360,6 +2360,36 @@ namespace IPS_Notif.Services
             }
         }
 
+        /// <summary>
+        /// Открыть окно почты IPS
+        /// </summary>
+        public void GoToMail()
+        {
+            try
+            {
+                if (_checkMailService == null)
+                {
+                    DebugLogger.Log("[GoToMail] CheckMailService не инициализирован");
+                    return;
+                }
+
+                var goToMailMethod = _checkMailService.GetType().GetMethod("GoToMail");
+                if (goToMailMethod != null)
+                {
+                    goToMailMethod.Invoke(_checkMailService, null);
+                    DebugLogger.Log("[GoToMail] Вызван успешно");
+                }
+                else
+                {
+                    DebugLogger.Log("[GoToMail] Метод не найден");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[GoToMail]", ex);
+            }
+        }
+
         public void Dispose()
         {
             Stop();
