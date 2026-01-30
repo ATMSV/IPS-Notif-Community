@@ -1668,9 +1668,49 @@ namespace IPS_Notif.Services
         {
             try
             {
-                DebugLogger.Log("[QuerySelect] === Попытка выполнить Select ===");
+                DebugLogger.Log("[QuerySelect] === Попытка выполнить Execute и получить данные ===");
 
                 var queryType = query.GetType();
+
+                // Сначала пробуем Execute для загрузки данных
+                var executeMethod = queryType.GetMethod("Execute", new Type[] { typeof(object), typeof(int) });
+                if (executeMethod != null)
+                {
+                    DebugLogger.Log("[QuerySelect] Найден Execute(object bookmark, int count), вызываем...");
+                    try
+                    {
+                        executeMethod.Invoke(query, new object[] { null, 100 }); // Загружаем первые 100 записей
+                        DebugLogger.Log("[QuerySelect] Execute выполнен успешно");
+
+                        // Проверяем RecordCount после Execute
+                        var recordCountProp = queryType.GetProperty("RecordCount");
+                        var totalCountProp = queryType.GetProperty("TotalRecordCount");
+
+                        if (recordCountProp != null)
+                        {
+                            var recordCount = recordCountProp.GetValue(query);
+                            DebugLogger.Log($"[QuerySelect] >>> RecordCount после Execute: {recordCount}");
+                        }
+                        if (totalCountProp != null)
+                        {
+                            var totalCount = totalCountProp.GetValue(query);
+                            DebugLogger.Log($"[QuerySelect] >>> TotalRecordCount после Execute: {totalCount}");
+                        }
+
+                        // Пробуем получить записи
+                        TryReadQueryRecords(query, queryType);
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugLogger.Log($"[QuerySelect] Ошибка Execute: {ex.Message}");
+                        if (ex.InnerException != null)
+                            DebugLogger.Log($"[QuerySelect] Inner: {ex.InnerException.Message}");
+                    }
+                }
+                else
+                {
+                    DebugLogger.Log("[QuerySelect] Метод Execute(object, int) не найден");
+                }
 
                 // Ищем метод Select с различными сигнатурами
                 var selectMethods = queryType.GetMethods(BindingFlags.Instance | BindingFlags.Public)
@@ -1782,6 +1822,165 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[QuerySelect]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Попытка прочитать записи из query после Execute
+        /// </summary>
+        private void TryReadQueryRecords(object query, Type queryType)
+        {
+            try
+            {
+                DebugLogger.Log("[QueryRecords] === Чтение записей из query ===");
+
+                // Получаем RecordCount
+                var recordCountProp = queryType.GetProperty("RecordCount");
+                int recordCount = 0;
+                if (recordCountProp != null)
+                {
+                    recordCount = Convert.ToInt32(recordCountProp.GetValue(query));
+                }
+
+                if (recordCount == 0)
+                {
+                    DebugLogger.Log("[QueryRecords] RecordCount = 0, записей нет");
+                    return;
+                }
+
+                DebugLogger.Log($"[QueryRecords] Найдено записей: {recordCount}");
+
+                // Методы для получения данных
+                var getNodeIdMethod = queryType.GetMethod("GetRecordNodeID", new Type[] { typeof(int) });
+                var getValuesMethod = queryType.GetMethod("GetRecordValues", new Type[] { typeof(int) });
+                var getRawValuesMethod = queryType.GetMethod("GetRawRecordValues", new Type[] { typeof(int) });
+
+                // Читаем первые 5 записей
+                int maxToRead = Math.Min(5, recordCount);
+                for (int i = 0; i < maxToRead; i++)
+                {
+                    DebugLogger.Log($"[QueryRecords] --- Запись [{i}] ---");
+
+                    // NodeID
+                    if (getNodeIdMethod != null)
+                    {
+                        try
+                        {
+                            var nodeId = getNodeIdMethod.Invoke(query, new object[] { i });
+                            if (nodeId != null)
+                            {
+                                DebugLogger.Log($"[QueryRecords]   NodeID: {nodeId} (тип: {nodeId.GetType().Name})");
+
+                                // Исследуем свойства NodeID
+                                var nodeIdType = nodeId.GetType();
+                                var nodeIdProps = nodeIdType.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+                                foreach (var p in nodeIdProps)
+                                {
+                                    try
+                                    {
+                                        var val = p.GetValue(nodeId);
+                                        DebugLogger.Log($"[QueryRecords]     {p.Name} = {val}");
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            DebugLogger.Log($"[QueryRecords]   Ошибка GetRecordNodeID: {ex.Message}");
+                        }
+                    }
+
+                    // Values
+                    if (getValuesMethod != null)
+                    {
+                        try
+                        {
+                            var values = getValuesMethod.Invoke(query, new object[] { i }) as object[];
+                            if (values != null && values.Length > 0)
+                            {
+                                DebugLogger.Log($"[QueryRecords]   Values ({values.Length} элементов):");
+                                for (int j = 0; j < Math.Min(10, values.Length); j++)
+                                {
+                                    var val = values[j];
+                                    string valStr = val?.ToString() ?? "null";
+                                    if (valStr.Length > 50) valStr = valStr.Substring(0, 50) + "...";
+                                    DebugLogger.Log($"[QueryRecords]     [{j}] = {valStr}");
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            DebugLogger.Log($"[QueryRecords]   Ошибка GetRecordValues: {ex.Message}");
+                        }
+                    }
+                }
+
+                // Исследуем структуру колонок если есть
+                ExploreQueryColumns(query, queryType);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[QueryRecords]", ex);
+            }
+        }
+
+        /// <summary>
+        /// Исследование колонок query
+        /// </summary>
+        private void ExploreQueryColumns(object query, Type queryType)
+        {
+            try
+            {
+                DebugLogger.Log("[QueryColumns] === Исследование колонок ===");
+
+                // Ищем свойство Columns
+                var columnsProp = queryType.GetProperty("Columns");
+                if (columnsProp != null)
+                {
+                    var columns = columnsProp.GetValue(query);
+                    if (columns != null)
+                    {
+                        DebugLogger.Log($"[QueryColumns] Columns тип: {columns.GetType().Name}");
+
+                        if (columns is System.Collections.IEnumerable enumerable)
+                        {
+                            int idx = 0;
+                            foreach (var col in enumerable)
+                            {
+                                if (col != null)
+                                {
+                                    var colType = col.GetType();
+
+                                    // Пробуем получить имя колонки
+                                    var nameProp = colType.GetProperty("Name") ?? colType.GetProperty("Caption");
+                                    var idProp = colType.GetProperty("ID") ?? colType.GetProperty("AttributeID");
+
+                                    string name = nameProp?.GetValue(col)?.ToString() ?? "?";
+                                    string id = idProp?.GetValue(col)?.ToString() ?? "?";
+
+                                    DebugLogger.Log($"[QueryColumns]   [{idx}] {name} (ID: {id})");
+                                }
+                                idx++;
+                                if (idx > 15) break;
+                            }
+                        }
+                    }
+                }
+
+                // Ищем поле _columns или fields
+                var fields = queryType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Where(f => f.Name.Contains("column") || f.Name.Contains("Column") || f.Name.Contains("field") || f.Name.Contains("Field"))
+                    .ToArray();
+
+                foreach (var f in fields)
+                {
+                    DebugLogger.Log($"[QueryColumns] Поле: {f.FieldType.Name} {f.Name}");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log($"[QueryColumns] Ошибка: {ex.Message}");
             }
         }
 
