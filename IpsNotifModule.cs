@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Intermech.Bars;
@@ -130,11 +131,63 @@ namespace IPS_Notif
             try
             {
                 DebugLogger.Log($"[IpsNotifModule] Клик по Toast: {notification.Subject}");
-                // TODO: Открыть почту IPS
+
+                // Открываем почту IPS через CheckMailService.GoToMail()
+                OpenMailView();
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка обработки клика по Toast", ex);
+            }
+        }
+
+        /// <summary>
+        /// Открыть окно почты IPS
+        /// </summary>
+        private void OpenMailView()
+        {
+            try
+            {
+                // Получаем CheckMailService
+                var workflowAssembly = AppDomain.CurrentDomain.GetAssemblies()
+                    .FirstOrDefault(a => a.GetName().Name == "Intermech.Workflow.Client");
+
+                if (workflowAssembly == null)
+                {
+                    DebugLogger.Log("[OpenMailView] Сборка Intermech.Workflow.Client не найдена");
+                    return;
+                }
+
+                var checkMailServiceType = workflowAssembly.GetType("Intermech.Workflow.Client.CheckMailService");
+                if (checkMailServiceType == null)
+                {
+                    DebugLogger.Log("[OpenMailView] Тип CheckMailService не найден");
+                    return;
+                }
+
+                // Получаем экземпляр через ServiceProvider
+                var checkMailService = _serviceProvider?.GetService(checkMailServiceType);
+                if (checkMailService == null)
+                {
+                    DebugLogger.Log("[OpenMailView] CheckMailService не получен из ServiceProvider");
+                    return;
+                }
+
+                // Вызываем GoToMail()
+                var goToMailMethod = checkMailServiceType.GetMethod("GoToMail");
+                if (goToMailMethod != null)
+                {
+                    goToMailMethod.Invoke(checkMailService, null);
+                    DebugLogger.Log("[OpenMailView] GoToMail() вызван успешно");
+                }
+                else
+                {
+                    DebugLogger.Log("[OpenMailView] Метод GoToMail не найден");
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[OpenMailView]", ex);
             }
         }
 
