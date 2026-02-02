@@ -49,6 +49,11 @@ Lib/
 
 # Logs
 *.log
+logs/
 
 # Auto Claude data directory
 .auto-claude/
+.claude/
+
+# Development scripts
+*.ps1
