@@ -9,7 +9,7 @@ namespace IPS_Notif.UI.Settings
     /// <summary>
     /// Форма настроек IPS-Notif
     /// </summary>
-    public class SettingsForm : Form
+    internal sealed class SettingsForm : Form
     {
         private readonly SettingsService _settings;
 
@@ -100,8 +100,8 @@ namespace IPS_Notif.UI.Settings
             {
                 Location = new Point(180, gy),
                 Size = new Size(60, 24),
-                Minimum = 3,
-                Maximum = 30,
+                Minimum = NotifSettings.MinDurationSeconds,
+                Maximum = NotifSettings.MaxDurationSeconds,
                 Value = 5,
                 Enabled = false
             };
@@ -186,15 +186,15 @@ namespace IPS_Notif.UI.Settings
             {
                 Location = new Point(180, gy),
                 Size = new Size(60, 24),
-                Minimum = 10,
-                Maximum = 600,
-                Value = 60
+                Minimum = NotifSettings.MinPollingSeconds,
+                Maximum = NotifSettings.MaxPollingSeconds,
+                Value = NotifSettings.DefaultPollingSeconds
             };
             grpPolling.Controls.Add(_numPollingInterval);
 
             var lblSecInterval = new Label
             {
-                Text = "сек (10-600)",
+                Text = $"сек ({NotifSettings.MinPollingSeconds}–{NotifSettings.MaxPollingSeconds})",
                 Location = new Point(245, gy + 3),
                 Size = new Size(100, 20)
             };
@@ -214,8 +214,8 @@ namespace IPS_Notif.UI.Settings
             {
                 Location = new Point(180, gy),
                 Size = new Size(60, 24),
-                Minimum = 1,
-                Maximum = 10,
+                Minimum = NotifSettings.MinToastCount,
+                Maximum = NotifSettings.MaxAllowedToastCount,
                 Value = 3
             };
             grpPolling.Controls.Add(_numMaxToasts);
@@ -301,18 +301,19 @@ namespace IPS_Notif.UI.Settings
 
         private void LoadSettings()
         {
-            _chkToastEnabled.Checked = _settings.ToastEnabled;
-            _chkSoundEnabled.Checked = _settings.SoundEnabled;
-            _chkAutoClose.Checked = _settings.AutoCloseToast;
-            _numDuration.Value = _settings.ToastDurationSeconds;
+            var settings = _settings.Current;
+            _chkToastEnabled.Checked = settings.ToastEnabled;
+            _chkSoundEnabled.Checked = settings.SoundEnabled;
+            _chkAutoClose.Checked = settings.AutoCloseToast;
+            _numDuration.Value = settings.ToastDurationSeconds;
             _numDuration.Enabled = _chkAutoClose.Checked;
-            _cmbPosition.SelectedIndex = (int)_settings.ToastPosition;
-            _numPollingInterval.Value = _settings.PollingIntervalSeconds;
-            _numMaxToasts.Value = _settings.MaxToastCount;
-            _chkDebugLogging.Checked = _settings.DebugLoggingEnabled;
+            _cmbPosition.SelectedIndex = (int)settings.ToastPosition;
+            _numPollingInterval.Value = settings.PollingIntervalSeconds;
+            _numMaxToasts.Value = settings.MaxToastCount;
+            _chkDebugLogging.Checked = settings.DebugLoggingEnabled;
 
             // Монитор
-            int monitorIndex = (int)_settings.TargetMonitor;
+            int monitorIndex = (int)settings.TargetMonitor;
             if (monitorIndex >= 0 && monitorIndex < _cmbMonitor.Items.Count)
             {
                 _cmbMonitor.SelectedIndex = monitorIndex;
@@ -327,23 +328,20 @@ namespace IPS_Notif.UI.Settings
         {
             try
             {
-                _settings.ToastEnabled = _chkToastEnabled.Checked;
-                _settings.SoundEnabled = _chkSoundEnabled.Checked;
-                _settings.AutoCloseToast = _chkAutoClose.Checked;
-                _settings.ToastDurationSeconds = (int)_numDuration.Value;
-                _settings.ToastPosition = (ToastPosition)_cmbPosition.SelectedIndex;
-                _settings.TargetMonitor = (MonitorSelection)_cmbMonitor.SelectedIndex;
-                _settings.PollingIntervalSeconds = (int)_numPollingInterval.Value;
-                _settings.MaxToastCount = (int)_numMaxToasts.Value;
-                _settings.DebugLoggingEnabled = _chkDebugLogging.Checked;
-
-                DebugLogger.Log("[SettingsForm] Настройки сохранены пользователем");
-
-                MessageBox.Show(
-                    "Настройки сохранены.\n\nНекоторые изменения вступят в силу после перезапуска IPS.",
-                    "Настройки",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
+                _settings.Save(new NotifSettings
+                {
+                    ToastEnabled = _chkToastEnabled.Checked,
+                    SoundEnabled = _chkSoundEnabled.Checked,
+                    AutoCloseToast = _chkAutoClose.Checked,
+                    ToastDurationSeconds = (int)_numDuration.Value,
+                    ToastPosition = (ToastPosition)_cmbPosition.SelectedIndex,
+                    TargetMonitor = (MonitorSelection)_cmbMonitor.SelectedIndex,
+                    PollingIntervalSeconds = (int)_numPollingInterval.Value,
+                    MaxToastCount = (int)_numMaxToasts.Value,
+                    DebugLoggingEnabled = _chkDebugLogging.Checked,
+                    HistoryDays = _settings.Current.HistoryDays,
+                    PollingEnabled = _settings.Current.PollingEnabled
+                });
 
                 DialogResult = DialogResult.OK;
                 Close();
@@ -370,7 +368,8 @@ namespace IPS_Notif.UI.Settings
                 var sound = _chkSoundEnabled.Checked;
 
                 // Вызываем событие для показа тестового Toast
-                OnTestToastRequested?.Invoke(position, autoClose ? duration : 0, sound);
+                var monitor = (MonitorSelection)_cmbMonitor.SelectedIndex;
+                OnTestToastRequested?.Invoke(position, autoClose ? duration : 0, sound, monitor);
             }
             catch (Exception ex)
             {
@@ -381,6 +380,6 @@ namespace IPS_Notif.UI.Settings
         /// <summary>
         /// Событие для запроса тестового Toast
         /// </summary>
-        public event Action<ToastPosition, int, bool> OnTestToastRequested;
+        public event Action<ToastPosition, int, bool, MonitorSelection> OnTestToastRequested;
     }
 }

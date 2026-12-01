@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>IPS-Notif.Checks</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Xml" />
+    <Reference Include="WindowsBase" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="PollingChecks.cs" />
+    <Compile Include="ToastQueueChecks.cs" />
+    <Compile Include="..\Entities\NotificationItem.cs" Link="NotificationItem.cs" />
+    <Compile Include="..\Helpers\DebugLogger.cs" Link="DebugLogger.cs" />
+    <Compile Include="..\Services\MailPollingService.cs" Link="MailPollingService.cs" />
+    <Compile Include="..\Services\SettingsService.cs" Link="SettingsService.cs" />
+    <Compile Include="..\UI\Toast\ToastManager.cs" Link="ToastManager.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

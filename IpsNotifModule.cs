@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Intermech.Bars;
@@ -12,397 +11,143 @@ using IPS_Notif.UI.Toast;
 
 namespace IPS_Notif
 {
-    /// <summary>
-    /// Entry Point модуля IPS-Notif
-    /// Упрощённая версия: отслеживает только счётчик непрочитанных
-    /// </summary>
     [Guid("B7E3F4A1-2D5C-4E6F-8A9B-1C2D3E4F5A6B")]
     public class IpsNotifModule : IPackage
     {
         private IServiceProvider _serviceProvider;
+        private SettingsService _settings;
+        private MailPollingService _polling;
+        private ToastManager _toasts;
+        private MenuBarItem _settingsMenu;
+        private MenuButtonItem _settingsButton;
+        private SettingsForm _settingsForm;
 
-        /// <summary>
-        /// Имя модуля (требуется IPackage)
-        /// </summary>
         public string Name => "IPS-Notif";
 
-        /// <summary>
-        /// Загрузка модуля
-        /// </summary>
         public void Load(IServiceProvider serviceProvider)
         {
+            if (_serviceProvider != null)
+                return;
+
             try
             {
-                _serviceProvider = serviceProvider;
+                _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
+                _settings = new SettingsService();
+                _polling = new MailPollingService(serviceProvider);
+                DebugLogger.IsEnabled = _settings.Current.DebugLoggingEnabled;
+                _toasts = new ToastManager();
+                _toasts.OnNotificationClick += OnToastClicked;
+                _toasts.OnSettingsRequested += ShowSettingsDialog;
+                _polling.NewMailDetected += _toasts.Show;
 
-                // Инициализация сервисов
-                ServiceProviderManager.Initialize(serviceProvider);
-
-                // Применяем настройки логирования
-                var settings = ServiceProviderManager.SettingsService;
-                DebugLogger.IsEnabled = settings?.DebugLoggingEnabled ?? false;
-
-                if (DebugLogger.IsEnabled)
-                {
-                    DebugLogger.Clear();
-                }
-
-                DebugLogger.Log("========================================");
-                DebugLogger.Log("[IpsNotifModule] Загрузка модуля v2 (упрощённый)...");
-
-                // Настройка ToastManager
-                ConfigureToastManager();
-
-                // Запуск polling почты
-                StartMailPolling();
-
-                // Регистрация меню "Настройки уведомлений"
                 RegisterSettingsMenu();
-
-                DebugLogger.Log("[IpsNotifModule] Модуль загружен успешно");
-
-                // Тестовый Toast при включённом логировании
-                if (settings?.DebugLoggingEnabled == true)
-                {
-                    ShowTestToast();
-                }
+                ApplySettings();
+                DebugLogger.Log("[IpsNotifModule] Модуль загружен");
             }
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsNotifModule] Ошибка загрузки модуля", ex);
+                Unload();
             }
         }
 
-        /// <summary>
-        /// Выгрузка модуля
-        /// </summary>
         public void Unload()
         {
+            if (_serviceProvider == null)
+                return;
+
+            _serviceProvider = null;
+            if (_polling != null)
+            {
+                if (_toasts != null)
+                    _polling.NewMailDetected -= _toasts.Show;
+                _polling.Dispose();
+                _polling = null;
+            }
+            _settings = null;
+
+            if (_settingsButton != null)
+            {
+                _settingsButton.Click -= OnSettingsClicked;
+                try
+                {
+                    _settingsMenu.Items.Remove(_settingsButton);
+                }
+                catch (Exception ex)
+                {
+                    DebugLogger.LogError("[IpsNotifModule] Ошибка удаления пункта настроек", ex);
+                }
+
+                _settingsButton = null;
+                _settingsMenu = null;
+            }
+
             try
             {
-                DebugLogger.Log("[IpsNotifModule] Выгрузка модуля...");
-
-                ServiceProviderManager.MailPollingService?.Stop();
-                ToastManager.Instance.CloseAll();
-                ServiceProviderManager.Dispose();
-
-                DebugLogger.Log("[IpsNotifModule] Модуль выгружен");
+                _settingsForm?.Close();
             }
-            catch (Exception ex)
+            finally
             {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка выгрузки модуля", ex);
+                if (_toasts != null)
+                {
+                    _toasts.OnNotificationClick -= OnToastClicked;
+                    _toasts.OnSettingsRequested -= ShowSettingsDialog;
+                    _toasts.CloseAll();
+                    _toasts = null;
+                }
             }
+
+            DebugLogger.Log("[IpsNotifModule] Модуль выгружен");
+            DebugLogger.IsEnabled = false;
         }
 
-        /// <summary>
-        /// Настройка ToastManager
-        /// </summary>
-        private void ConfigureToastManager()
-        {
-            try
-            {
-                var settings = ServiceProviderManager.SettingsService;
-
-                ToastManager.Instance.Configure(
-                    enabled: settings?.ToastEnabled ?? true,
-                    maxToasts: settings?.MaxToastCount ?? 3,
-                    durationSeconds: settings?.ToastDurationSeconds ?? 5,
-                    soundEnabled: settings?.SoundEnabled ?? true,
-                    position: settings?.ToastPosition ?? ToastPosition.BottomRight,
-                    autoClose: settings?.AutoCloseToast ?? false,
-                    targetMonitor: settings?.TargetMonitor ?? MonitorSelection.Primary);
-
-                ToastManager.Instance.OnNotificationClick += OnToastClicked;
-                ToastManager.Instance.OnSettingsRequested += ShowSettingsDialog;
-
-                DebugLogger.Log("[IpsNotifModule] ToastManager настроен");
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка настройки ToastManager", ex);
-            }
-        }
-
-        /// <summary>
-        /// Обработчик клика по Toast
-        /// </summary>
         private void OnToastClicked(NotificationItem notification)
         {
-            try
-            {
-                DebugLogger.Log($"[IpsNotifModule] Клик по Toast: {notification.Subject}");
-
-                // Открываем почту IPS через CheckMailService.GoToMail()
-                OpenMailView();
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка обработки клика по Toast", ex);
-            }
+            _polling?.GoToMail();
         }
 
-        /// <summary>
-        /// Открыть окно почты IPS
-        /// </summary>
-        private void OpenMailView()
-        {
-            try
-            {
-                // Используем MailPollingService который уже имеет CheckMailService
-                var polling = ServiceProviderManager.MailPollingService;
-                if (polling != null)
-                {
-                    polling.GoToMail();
-                }
-                else
-                {
-                    DebugLogger.Log("[OpenMailView] MailPollingService не доступен");
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[OpenMailView]", ex);
-            }
-        }
-
-        /// <summary>
-        /// Запуск polling почты (упрощённый)
-        /// </summary>
-        private void StartMailPolling()
-        {
-            try
-            {
-                var settings = ServiceProviderManager.SettingsService;
-
-                if (settings != null && !settings.PollingEnabled)
-                {
-                    DebugLogger.Log("[IpsNotifModule] MailPolling отключен в настройках");
-                    return;
-                }
-
-                var polling = ServiceProviderManager.MailPollingService;
-                if (polling == null)
-                {
-                    DebugLogger.Log("[IpsNotifModule] MailPollingService не создан");
-                    return;
-                }
-
-                // Настраиваем интервал
-                polling.IntervalSeconds = settings?.PollingIntervalSeconds ?? 30;
-
-                // Подписываемся только на простые события
-                polling.OnNewMailDetected += OnNewMailDetected;
-                polling.OnUnreadCountChanged += OnUnreadCountChanged;
-
-                // Инициализируем UI контекст (мы в UI потоке)
-                polling.InitializeUIContext();
-
-                // Запускаем с задержкой
-                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
-                {
-                    System.Threading.Thread.Sleep(5000);
-                    try
-                    {
-                        polling.Start();
-                        DebugLogger.Log("[IpsNotifModule] MailPollingService запущен");
-                    }
-                    catch (Exception ex)
-                    {
-                        DebugLogger.LogError("[IpsNotifModule] Ошибка запуска MailPollingService", ex);
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка настройки MailPollingService", ex);
-            }
-        }
-
-        /// <summary>
-        /// Обработчик обнаружения новой почты
-        /// </summary>
-        private void OnNewMailDetected(int newCount)
-        {
-            try
-            {
-                DebugLogger.Log($"[IpsNotifModule] Новых сообщений: {newCount}");
-
-                // Пробуем получить детали непрочитанных писем
-                var polling = ServiceProviderManager.MailPollingService;
-                var unreadMails = polling?.GetUnreadMails(5);
-
-                if (unreadMails != null && unreadMails.Count > 0)
-                {
-                    // Показываем уведомление для каждого нового письма (до 3)
-                    int shown = 0;
-                    foreach (var mail in unreadMails)
-                    {
-                        if (shown >= 3) break;
-
-                        var notification = new NotificationItem
-                        {
-                            ObjectId = mail.ObjectId,
-                            Subject = string.IsNullOrEmpty(mail.Caption) ? "Новое сообщение" : mail.Caption,
-                            Body = mail.Body ?? "",
-                            CreatedDate = mail.CreatedDate,
-                            SenderName = mail.SenderName ?? "IPS PLM"
-                        };
-
-                        ToastManager.Instance.Show(notification);
-                        shown++;
-
-                        DebugLogger.Log($"[IpsNotifModule] Toast показан: {notification.Subject}");
-                    }
-                }
-                else
-                {
-                    // Fallback - простое уведомление
-                    string subject;
-                    string body;
-
-                    if (newCount == 1)
-                    {
-                        subject = "Новое сообщение";
-                        body = "У вас есть непрочитанное сообщение";
-                    }
-                    else
-                    {
-                        subject = $"Новых сообщений: {newCount}";
-                        body = "У вас есть непрочитанная почта";
-                    }
-
-                    var notification = new NotificationItem
-                    {
-                        ObjectId = DateTime.Now.Ticks,
-                        Subject = subject,
-                        Body = body,
-                        CreatedDate = DateTime.Now,
-                        SenderName = "IPS PLM"
-                    };
-
-                    ToastManager.Instance.Show(notification);
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка показа уведомления", ex);
-            }
-        }
-
-        /// <summary>
-        /// Обработчик изменения количества непрочитанных
-        /// </summary>
-        private void OnUnreadCountChanged(long oldCount, long newCount)
-        {
-            DebugLogger.Log($"[IpsNotifModule] Счётчик: {oldCount} -> {newCount}");
-        }
-
-        /// <summary>
-        /// Показать тестовый Toast
-        /// </summary>
-        private void ShowTestToast()
-        {
-            try
-            {
-                var testNotification = new NotificationItem
-                {
-                    ObjectId = 0,
-                    Subject = "Уведомления активны",
-                    Body = "Модуль уведомлений IPS-Notif успешно запущен",
-                    CreatedDate = DateTime.Now,
-                    SenderName = "IPS-Notif"
-                };
-
-                ToastManager.Instance.Show(testNotification);
-                DebugLogger.Log("[IpsNotifModule] Тестовый Toast показан");
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка тестового Toast", ex);
-            }
-        }
-
-        /// <summary>
-        /// Регистрация меню настроек
-        /// </summary>
         private void RegisterSettingsMenu()
         {
-            try
+            var barManager = _serviceProvider.GetService(typeof(BarManager)) as BarManager;
+            if (barManager?.MenuBar == null)
             {
-                var barManager = _serviceProvider.GetService(typeof(BarManager)) as BarManager;
-                if (barManager == null || barManager.MenuBar == null)
+                DebugLogger.Log("[IpsNotifModule] BarManager не найден");
+                return;
+            }
+
+            foreach (MenuBarItem item in barManager.MenuBar.Items)
+            {
+                if (item.Text?.Contains("Настрой") == true || item.Text?.Contains("Модули") == true)
                 {
-                    DebugLogger.Log("[IpsNotifModule] BarManager не найден");
+                    _settingsMenu = item;
+                    _settingsButton = new MenuButtonItem("Настройки уведомлений (IPS-Notif)");
+                    _settingsButton.Click += OnSettingsClicked;
+                    _settingsMenu.Items.Add(_settingsButton);
                     return;
                 }
-
-                // Ищем меню "Настройка" или "Модули"
-                MenuBarItem targetMenu = null;
-                foreach (MenuBarItem item in barManager.MenuBar.Items)
-                {
-                    if (item.Text.Contains("Настрой") || item.Text.Contains("Модули"))
-                    {
-                        targetMenu = item;
-                        break;
-                    }
-                }
-
-                if (targetMenu == null)
-                {
-                    DebugLogger.Log("[IpsNotifModule] Подходящее меню не найдено");
-                    return;
-                }
-
-                var button = new MenuButtonItem("Настройки уведомлений (IPS-Notif)");
-                button.Click += (sender, e) => ShowSettingsDialog();
-                targetMenu.Items.Add(button);
-
-                DebugLogger.Log($"[IpsNotifModule] Кнопка добавлена в меню '{targetMenu.Text}'");
             }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[IpsNotifModule] Ошибка регистрации меню", ex);
-            }
+
+            DebugLogger.Log("[IpsNotifModule] Подходящее меню не найдено");
         }
 
-        /// <summary>
-        /// Показать диалог настроек
-        /// </summary>
+        private void OnSettingsClicked(object sender, EventArgs e)
+        {
+            ShowSettingsDialog();
+        }
+
         private void ShowSettingsDialog()
         {
+            if (_serviceProvider == null || _settingsForm != null)
+                return;
+
             try
             {
-                DebugLogger.Log("[IpsNotifModule] Открытие настроек...");
-
-                var settings = ServiceProviderManager.SettingsService;
-                var form = new SettingsForm(settings);
-
-                form.OnTestToastRequested += (position, duration, sound) =>
+                using (var form = new SettingsForm(_settings))
                 {
-                    var testNotification = new NotificationItem
-                    {
-                        ObjectId = DateTime.Now.Ticks,
-                        Subject = "Тестовое уведомление",
-                        Body = $"Позиция: {GetPositionName(position)}, Автозакрытие: {(duration > 0 ? duration + " сек" : "нет")}",
-                        CreatedDate = DateTime.Now,
-                        SenderName = "IPS-Notif"
-                    };
-
-                    ToastManager.Instance.UpdateSettings(
-                        enabled: true,
-                        maxToasts: 3,
-                        durationSeconds: duration,
-                        soundEnabled: sound,
-                        position: position,
-                        autoClose: duration > 0);
-
-                    ToastManager.Instance.Show(testNotification);
-                };
-
-                if (form.ShowDialog() == DialogResult.OK)
-                {
-                    ApplySettings();
-                    DebugLogger.Log("[IpsNotifModule] Настройки применены");
+                    _settingsForm = form;
+                    form.OnTestToastRequested += ShowTestToast;
+                    if (form.ShowDialog() == DialogResult.OK && _serviceProvider != null)
+                        ApplySettings();
                 }
             }
             catch (Exception ex)
@@ -411,43 +156,44 @@ namespace IPS_Notif
                 MessageBox.Show($"Ошибка открытия настроек:\n{ex.Message}", "Ошибка",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                _settingsForm = null;
+            }
         }
 
-        /// <summary>
-        /// Применить настройки
-        /// </summary>
+        private void ShowTestToast(ToastPosition position, int duration, bool sound, MonitorSelection monitor)
+        {
+            var notification = new NotificationItem
+            {
+                Subject = "Тестовое уведомление",
+                Body = duration > 0 ? $"Автозакрытие через {duration} сек." : "Автозакрытие выключено",
+                CreatedDate = DateTime.Now,
+                SenderName = "IPS-Notif"
+            };
+
+            _toasts.ShowPreview(notification, position, duration, sound, monitor);
+        }
+
         private void ApplySettings()
         {
-            var settings = ServiceProviderManager.SettingsService;
-
+            var settings = _settings.Current;
             DebugLogger.IsEnabled = settings.DebugLoggingEnabled;
 
-            ToastManager.Instance.UpdateSettings(
-                enabled: settings.ToastEnabled,
-                maxToasts: settings.MaxToastCount,
-                durationSeconds: settings.ToastDurationSeconds,
-                soundEnabled: settings.SoundEnabled,
-                position: settings.ToastPosition,
-                autoClose: settings.AutoCloseToast,
-                targetMonitor: settings.TargetMonitor);
+            _toasts.UpdateSettings(
+                settings.ToastEnabled,
+                settings.MaxToastCount,
+                settings.ToastDurationSeconds,
+                settings.SoundEnabled,
+                settings.ToastPosition,
+                settings.AutoCloseToast,
+                settings.TargetMonitor);
 
-            var polling = ServiceProviderManager.MailPollingService;
-            if (polling != null)
-            {
-                polling.IntervalSeconds = settings.PollingIntervalSeconds;
-            }
-        }
-
-        private string GetPositionName(ToastPosition position)
-        {
-            switch (position)
-            {
-                case ToastPosition.TopLeft: return "Сверху слева";
-                case ToastPosition.TopRight: return "Сверху справа";
-                case ToastPosition.BottomLeft: return "Снизу слева";
-                case ToastPosition.BottomRight: return "Снизу справа";
-                default: return position.ToString();
-            }
+            _polling.IntervalSeconds = settings.PollingIntervalSeconds;
+            if (settings.PollingEnabled)
+                _polling.Start();
+            else
+                _polling.Stop();
         }
     }
 }

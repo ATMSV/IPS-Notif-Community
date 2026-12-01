@@ -2,14 +2,10 @@ using System;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Text;
 using IPS_Notif.Helpers;
 
 namespace IPS_Notif.Services
 {
-    /// <summary>
-    /// Позиция Toast на экране
-    /// </summary>
     public enum ToastPosition
     {
         BottomRight = 0,
@@ -18,337 +14,157 @@ namespace IPS_Notif.Services
         TopLeft = 3
     }
 
-    /// <summary>
-    /// Выбор монитора для отображения Toast
-    /// </summary>
     public enum MonitorSelection
     {
-        /// <summary>Основной монитор</summary>
         Primary = 0,
-        /// <summary>Монитор с курсором мыши</summary>
         WithCursor = 1,
-        /// <summary>Монитор 1</summary>
         Monitor1 = 2,
-        /// <summary>Монитор 2</summary>
         Monitor2 = 3,
-        /// <summary>Монитор 3</summary>
         Monitor3 = 4,
-        /// <summary>Монитор 4</summary>
         Monitor4 = 5
     }
 
-    /// <summary>
-    /// Сервис настроек модуля
-    /// </summary>
-    public class SettingsService
+    internal sealed class SettingsService
     {
-        private static readonly object _lock = new object();
-        private NotifSettings _settings;
-        private string _filePath;
+        private static readonly object FileLock = new object();
+        private static readonly DataContractJsonSerializer Serializer =
+            new DataContractJsonSerializer(typeof(NotifSettings));
+
+        private readonly string _filePath;
+        public NotifSettings Current { get; private set; }
 
         public SettingsService()
+            : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "IPS-Notif", "settings.json"))
         {
-            var appDataPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "IPS-Notif");
-
-            if (!Directory.Exists(appDataPath))
-            {
-                Directory.CreateDirectory(appDataPath);
-            }
-
-            _filePath = Path.Combine(appDataPath, "settings.json");
-            Load();
         }
 
-        /// <summary>
-        /// Включены ли Toast-уведомления
-        /// </summary>
-        public bool ToastEnabled
+        internal SettingsService(string filePath)
         {
-            get => _settings.ToastEnabled;
-            set
-            {
-                if (_settings.ToastEnabled != value)
-                {
-                    _settings.ToastEnabled = value;
-                    Save();
-                }
-            }
+            _filePath = filePath;
+            Current = Load();
         }
 
-        /// <summary>
-        /// Время показа Toast (секунды)
-        /// </summary>
-        public int ToastDurationSeconds
+        private NotifSettings Load()
         {
-            get => _settings.ToastDurationSeconds;
-            set
+            lock (FileLock)
             {
-                var clamped = Math.Max(3, Math.Min(15, value));
-                if (_settings.ToastDurationSeconds != clamped)
-                {
-                    _settings.ToastDurationSeconds = clamped;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Включен ли звук
-        /// </summary>
-        public bool SoundEnabled
-        {
-            get => _settings.SoundEnabled;
-            set
-            {
-                if (_settings.SoundEnabled != value)
-                {
-                    _settings.SoundEnabled = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Максимальное количество Toast на экране
-        /// </summary>
-        public int MaxToastCount
-        {
-            get => _settings.MaxToastCount;
-            set
-            {
-                var clamped = Math.Max(1, Math.Min(5, value));
-                if (_settings.MaxToastCount != clamped)
-                {
-                    _settings.MaxToastCount = clamped;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// За сколько дней показывать историю
-        /// </summary>
-        public int HistoryDays
-        {
-            get => _settings.HistoryDays;
-            set
-            {
-                var clamped = Math.Max(1, Math.Min(30, value));
-                if (_settings.HistoryDays != clamped)
-                {
-                    _settings.HistoryDays = clamped;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Интервал polling почты (секунды)
-        /// </summary>
-        public int PollingIntervalSeconds
-        {
-            get => _settings.PollingIntervalSeconds;
-            set
-            {
-                var clamped = Math.Max(10, Math.Min(600, value)); // 10 сек - 10 мин
-                if (_settings.PollingIntervalSeconds != clamped)
-                {
-                    _settings.PollingIntervalSeconds = clamped;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Включен ли polling почты
-        /// </summary>
-        public bool PollingEnabled
-        {
-            get => _settings.PollingEnabled;
-            set
-            {
-                if (_settings.PollingEnabled != value)
-                {
-                    _settings.PollingEnabled = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Включено ли отладочное логирование
-        /// </summary>
-        public bool DebugLoggingEnabled
-        {
-            get => _settings.DebugLoggingEnabled;
-            set
-            {
-                if (_settings.DebugLoggingEnabled != value)
-                {
-                    _settings.DebugLoggingEnabled = value;
-                    DebugLogger.IsEnabled = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Позиция Toast на экране
-        /// </summary>
-        public ToastPosition ToastPosition
-        {
-            get => _settings.ToastPosition;
-            set
-            {
-                if (_settings.ToastPosition != value)
-                {
-                    _settings.ToastPosition = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Автозакрытие Toast (0 = только по клику)
-        /// </summary>
-        public bool AutoCloseToast
-        {
-            get => _settings.AutoCloseToast;
-            set
-            {
-                if (_settings.AutoCloseToast != value)
-                {
-                    _settings.AutoCloseToast = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Выбор монитора для отображения Toast
-        /// </summary>
-        public MonitorSelection TargetMonitor
-        {
-            get => _settings.TargetMonitor;
-            set
-            {
-                if (_settings.TargetMonitor != value)
-                {
-                    _settings.TargetMonitor = value;
-                    Save();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Загрузить настройки
-        /// </summary>
-        private void Load()
-        {
-            lock (_lock)
-            {
-                _settings = new NotifSettings();
-
                 try
                 {
-                    if (!File.Exists(_filePath))
-                        return;
-
-                    var json = File.ReadAllText(_filePath, Encoding.UTF8);
-                    if (string.IsNullOrWhiteSpace(json))
-                        return;
-
-                    var serializer = new DataContractJsonSerializer(typeof(NotifSettings));
-                    using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                    if (File.Exists(_filePath))
                     {
-                        _settings = serializer.ReadObject(ms) as NotifSettings ?? new NotifSettings();
+                        using (var stream = File.OpenRead(_filePath))
+                        {
+                            if (Serializer.ReadObject(stream) is NotifSettings settings)
+                            {
+                                settings.Normalize();
+                                return settings;
+                            }
+                        }
                     }
-
-                    DebugLogger.Log("[SettingsService] Настройки загружены");
                 }
                 catch (Exception ex)
                 {
                     DebugLogger.LogError("[SettingsService] Ошибка загрузки настроек", ex);
-                    _settings = new NotifSettings();
                 }
+
+                return new NotifSettings();
             }
         }
 
-        /// <summary>
-        /// Перезагрузить настройки из файла
-        /// </summary>
-        public void Reload()
+        public void Save(NotifSettings settings)
         {
-            Load();
-            DebugLogger.IsEnabled = _settings.DebugLoggingEnabled;
-        }
-
-        /// <summary>
-        /// Сохранить настройки
-        /// </summary>
-        public void Save()
-        {
-            lock (_lock)
+            settings.Normalize();
+            lock (FileLock)
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(_filePath));
+                var temporaryPath = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
-                    var serializer = new DataContractJsonSerializer(typeof(NotifSettings));
-                    using (var ms = new MemoryStream())
-                    {
-                        serializer.WriteObject(ms, _settings);
-                        var json = Encoding.UTF8.GetString(ms.ToArray());
-                        File.WriteAllText(_filePath, json, Encoding.UTF8);
-                    }
+                    using (var stream = File.Create(temporaryPath))
+                        Serializer.WriteObject(stream, settings);
 
-                    DebugLogger.Log("[SettingsService] Настройки сохранены");
+                    if (File.Exists(_filePath))
+                        File.Replace(temporaryPath, _filePath, null);
+                    else
+                        File.Move(temporaryPath, _filePath);
+
+                    Current = settings;
                 }
-                catch (Exception ex)
+                finally
                 {
-                    DebugLogger.LogError("[SettingsService] Ошибка сохранения настроек", ex);
+                    if (File.Exists(temporaryPath))
+                        File.Delete(temporaryPath);
                 }
             }
         }
     }
 
-    /// <summary>
-    /// Структура настроек
-    /// </summary>
     [DataContract]
-    internal class NotifSettings
+    internal sealed class NotifSettings
     {
-        [DataMember]
-        public bool ToastEnabled { get; set; } = true;
+        public const int MinDurationSeconds = 3;
+        public const int MaxDurationSeconds = 30;
+        public const int MinPollingSeconds = 10;
+        public const int MaxPollingSeconds = 600;
+        public const int MinToastCount = 1;
+        public const int MaxAllowedToastCount = 10;
+        public const int DefaultPollingSeconds = 60;
+
+        public NotifSettings()
+        {
+            SetDefaults();
+        }
 
         [DataMember]
-        public int ToastDurationSeconds { get; set; } = 5;
-
+        public bool ToastEnabled { get; set; }
         [DataMember]
-        public bool SoundEnabled { get; set; } = true;
-
+        public int ToastDurationSeconds { get; set; }
         [DataMember]
-        public int MaxToastCount { get; set; } = 3;
-
+        public bool SoundEnabled { get; set; }
         [DataMember]
-        public int HistoryDays { get; set; } = 7;
-
+        public int MaxToastCount { get; set; }
         [DataMember]
-        public int PollingIntervalSeconds { get; set; } = 60;
-
+        public int HistoryDays { get; set; }
         [DataMember]
-        public bool PollingEnabled { get; set; } = true;
-
+        public int PollingIntervalSeconds { get; set; }
         [DataMember]
-        public bool DebugLoggingEnabled { get; set; } = false;
-
+        public bool PollingEnabled { get; set; }
         [DataMember]
-        public ToastPosition ToastPosition { get; set; } = ToastPosition.BottomRight;
-
+        public bool DebugLoggingEnabled { get; set; }
         [DataMember]
-        public bool AutoCloseToast { get; set; } = false; // По умолчанию закрывается только по клику
-
+        public ToastPosition ToastPosition { get; set; }
         [DataMember]
-        public MonitorSelection TargetMonitor { get; set; } = MonitorSelection.Primary;
+        public bool AutoCloseToast { get; set; }
+        [DataMember]
+        public MonitorSelection TargetMonitor { get; set; }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            SetDefaults();
+        }
+
+        private void SetDefaults()
+        {
+            ToastEnabled = true;
+            ToastDurationSeconds = 5;
+            SoundEnabled = true;
+            MaxToastCount = 3;
+            HistoryDays = 7;
+            PollingIntervalSeconds = DefaultPollingSeconds;
+            PollingEnabled = true;
+        }
+
+        public void Normalize()
+        {
+            ToastDurationSeconds = Math.Max(MinDurationSeconds, Math.Min(MaxDurationSeconds, ToastDurationSeconds));
+            PollingIntervalSeconds = Math.Max(MinPollingSeconds, Math.Min(MaxPollingSeconds, PollingIntervalSeconds));
+            MaxToastCount = Math.Max(MinToastCount, Math.Min(MaxAllowedToastCount, MaxToastCount));
+            if (!Enum.IsDefined(typeof(ToastPosition), ToastPosition))
+                ToastPosition = ToastPosition.BottomRight;
+            if (!Enum.IsDefined(typeof(MonitorSelection), TargetMonitor))
+                TargetMonitor = MonitorSelection.Primary;
+        }
     }
 }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Media;
-using System.Threading;
 using System.Windows.Forms;
 using IPS_Notif.Entities;
 using IPS_Notif.Helpers;
@@ -11,359 +10,187 @@ using IPS_Notif.Services;
 
 namespace IPS_Notif.UI.Toast
 {
-    /// <summary>
-    /// Менеджер Toast-уведомлений (WinForms)
-    /// Управляет очередью, позиционированием и отображением Toast-окон
-    /// </summary>
-    public class ToastManager
+    internal sealed class ToastManager
     {
-        private static ToastManager _instance;
-        private static readonly object _lock = new object();
-
         private readonly List<ToastForm> _activeToasts = new List<ToastForm>();
         private readonly Queue<NotificationItem> _queue = new Queue<NotificationItem>();
+        private readonly HashSet<long> _pendingIds = new HashSet<long>();
 
         private int _maxToasts = 3;
-        private int _durationSeconds = 0; // 0 = без автозакрытия
-        private bool _soundEnabled = true;
-        private bool _enabled = true;
-        private ToastPosition _position = ToastPosition.BottomRight;
-        private MonitorSelection _targetMonitor = MonitorSelection.Primary;
+        private int _durationSeconds;
+        private bool _soundEnabled;
+        private bool _enabled;
+        private ToastPosition _position;
+        private MonitorSelection _targetMonitor;
+        private ToastForm _preview;
 
-        // Для маршалирования в UI поток
-        private SynchronizationContext _syncContext;
-        private Control _invokeControl;
+        private const int ToastSpacing = 110;
+        private const int Margin = 20;
 
-        private const int TOAST_HEIGHT = 110; // Высота Toast + отступ
-        private const int MARGIN = 20;
-
-        /// <summary>
-        /// Событие клика по уведомлению
-        /// </summary>
         public event Action<NotificationItem> OnNotificationClick;
-
-        /// <summary>
-        /// Событие запроса открытия настроек (правый клик по Toast)
-        /// </summary>
         public event Action OnSettingsRequested;
 
-        /// <summary>
-        /// Singleton instance
-        /// </summary>
-        public static ToastManager Instance
-        {
-            get
-            {
-                if (_instance == null)
-                {
-                    lock (_lock)
-                    {
-                        if (_instance == null)
-                        {
-                            _instance = new ToastManager();
-                        }
-                    }
-                }
-                return _instance;
-            }
-        }
-
-        private ToastManager()
-        {
-        }
-
-        /// <summary>
-        /// Настроить менеджер
-        /// </summary>
-        public void Configure(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
-            ToastPosition position = ToastPosition.BottomRight, bool autoClose = false,
-            MonitorSelection targetMonitor = MonitorSelection.Primary)
-        {
-            _enabled = enabled;
-            _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
-            _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
-            _soundEnabled = soundEnabled;
-            _position = position;
-            _targetMonitor = targetMonitor;
-
-            // Захватываем контекст синхронизации UI потока
-            _syncContext = SynchronizationContext.Current;
-
-            // Создаём скрытый контрол для Invoke (работает надёжнее чем SyncContext)
-            if (_invokeControl == null || _invokeControl.IsDisposed)
-            {
-                _invokeControl = new Control();
-                _invokeControl.CreateControl(); // Создаём Handle
-            }
-
-            DebugLogger.Log($"[ToastManager] Configured: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, sound={soundEnabled}, position={position}, monitor={targetMonitor}");
-            DebugLogger.Log($"[ToastManager] SyncContext: {_syncContext?.GetType().Name ?? "null"}, InvokeControl.IsHandleCreated: {_invokeControl?.IsHandleCreated}");
-        }
-
-        /// <summary>
-        /// Обновить настройки (без пересоздания контрола)
-        /// </summary>
+        // Все операции с очередью выполняются в UI-потоке IPS.
         public void UpdateSettings(bool enabled, int maxToasts, int durationSeconds, bool soundEnabled,
-            ToastPosition position, bool autoClose, MonitorSelection targetMonitor = MonitorSelection.Primary)
+            ToastPosition position, bool autoClose, MonitorSelection targetMonitor)
         {
             _enabled = enabled;
-            _maxToasts = Math.Max(1, Math.Min(10, maxToasts));
-            _durationSeconds = autoClose ? Math.Max(3, Math.Min(30, durationSeconds)) : 0;
+            _maxToasts = maxToasts;
+            _durationSeconds = autoClose ? durationSeconds : 0;
             _soundEnabled = soundEnabled;
             _position = position;
             _targetMonitor = targetMonitor;
 
-            DebugLogger.Log($"[ToastManager] Settings updated: enabled={enabled}, max={maxToasts}, duration={_durationSeconds}s, position={position}, monitor={targetMonitor}");
-        }
-
-        /// <summary>
-        /// Показать уведомление
-        /// </summary>
-        public void Show(NotificationItem notification)
-        {
-            DebugLogger.Log($"[ToastManager] Show вызван: {notification?.Subject ?? "null"}");
-
-            if (!_enabled || notification == null)
+            if (!_enabled)
             {
-                DebugLogger.Log($"[ToastManager] Уведомление пропущено (enabled={_enabled}, notification={notification != null})");
+                CloseNotifications();
                 return;
             }
 
-            try
+            var screen = GetTargetScreen(_targetMonitor);
+            int limit = GetWindowLimit(screen);
+            while (_activeToasts.Count > limit)
             {
-                // Проверяем, не показано ли уже это уведомление
-                lock (_lock)
+                var toast = _activeToasts[_activeToasts.Count - 1];
+                _activeToasts.RemoveAt(_activeToasts.Count - 1);
+                _pendingIds.Remove(toast.Notification.ObjectId);
+                toast.ToastClosed -= OnToastClosed;
+                toast.Close();
+            }
+
+            RepositionToasts(screen);
+            ShowQueued(screen);
+        }
+
+        public void Show(NotificationItem notification)
+        {
+            if (!_enabled || notification == null || !_pendingIds.Add(notification.ObjectId))
+                return;
+
+            _queue.Enqueue(notification);
+            ShowQueued(GetTargetScreen(_targetMonitor));
+        }
+
+        private void ShowQueued(Screen screen)
+        {
+            int limit = GetWindowLimit(screen);
+            while (_enabled && _queue.Count > 0 && _activeToasts.Count < limit)
+            {
+                var notification = _queue.Dequeue();
+                ToastForm toast = null;
+                try
                 {
-                    if (_activeToasts.Any(t => t.Notification.ObjectId == notification.ObjectId))
+                    toast = new ToastForm(notification, _durationSeconds);
+                    toast.NotificationClicked += item => OnNotificationClick?.Invoke(item);
+                    toast.SettingsRequested += () => OnSettingsRequested?.Invoke();
+                    toast.ToastClosed += OnToastClosed;
+
+                    PositionToast(toast, screen, _position, _activeToasts.Count);
+                    _activeToasts.Add(toast);
+                    toast.Show();
+                    if (_soundEnabled)
+                        PlayNotificationSound();
+                }
+                catch (Exception ex)
+                {
+                    if (toast != null)
                     {
-                        DebugLogger.Log($"[ToastManager] Уведомление {notification.ObjectId} уже показано");
-                        return;
+                        toast.ToastClosed -= OnToastClosed;
+                        _activeToasts.Remove(toast);
+                        toast.Dispose();
                     }
 
-                    // Если много активных Toast - добавляем в очередь
-                    if (_activeToasts.Count >= _maxToasts)
-                    {
-                        _queue.Enqueue(notification);
-                        DebugLogger.Log($"[ToastManager] Добавлено в очередь: {notification.Subject}");
-                        return;
-                    }
+                    _pendingIds.Remove(notification.ObjectId);
+                    DebugLogger.LogError("[ToastManager] Ошибка показа уведомления", ex);
                 }
-
-                DebugLogger.Log($"[ToastManager] Создаём Toast... (активных: {_activeToasts.Count}, в очереди: {_queue.Count})");
-                ShowToast(notification);
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[ToastManager] Ошибка показа уведомления", ex);
             }
         }
 
-        /// <summary>
-        /// Создать и показать Toast-окно
-        /// </summary>
-        private void ShowToast(NotificationItem notification)
+        public void ShowPreview(NotificationItem notification, ToastPosition position, int durationSeconds,
+            bool soundEnabled, MonitorSelection monitor)
         {
+            _preview?.Close();
+            var preview = new ToastForm(notification, durationSeconds);
             try
             {
-                // Проверяем, нужно ли маршалировать в UI поток
-                if (_invokeControl != null && _invokeControl.IsHandleCreated && _invokeControl.InvokeRequired)
+                var screen = GetTargetScreen(monitor);
+                int index = _position == position
+                    ? _activeToasts.Count(toast => Screen.FromControl(toast).DeviceName == screen.DeviceName)
+                    : 0;
+                PositionToast(preview, screen, position, Math.Min(index, GetScreenSlots(screen) - 1));
+                preview.ToastClosed += closed =>
                 {
-                    DebugLogger.Log("[ToastManager] Маршалируем в UI поток через Invoke...");
-                    _invokeControl.BeginInvoke(new Action(() => CreateAndShowToast(notification)));
-                }
-                else if (_syncContext != null && SynchronizationContext.Current != _syncContext)
-                {
-                    DebugLogger.Log("[ToastManager] Маршалируем в UI поток через SyncContext...");
-                    _syncContext.Post(_ => CreateAndShowToast(notification), null);
-                }
-                else
-                {
-                    // Уже в UI потоке
-                    CreateAndShowToast(notification);
-                }
+                    if (_preview == closed)
+                        _preview = null;
+                };
+                _preview = preview;
+                preview.Show();
+                if (soundEnabled)
+                    PlayNotificationSound();
             }
-            catch (Exception ex)
+            catch
             {
-                DebugLogger.LogError("[ToastManager] Ошибка создания Toast", ex);
+                _preview = null;
+                preview.Dispose();
+                throw;
             }
         }
 
-        private void CreateAndShowToast(NotificationItem notification)
-        {
-            var toast = new ToastForm(notification, _durationSeconds);
-
-            toast.NotificationClicked += (item) =>
-            {
-                OnNotificationClick?.Invoke(item);
-            };
-
-            toast.SettingsRequested += () =>
-            {
-                OnSettingsRequested?.Invoke();
-            };
-
-            toast.ToastClosed += OnToastClosed;
-
-            lock (_lock)
-            {
-                _activeToasts.Add(toast);
-            }
-
-            // Позиционируем окно
-            PositionToast(toast);
-
-            // Звук
-            if (_soundEnabled)
-            {
-                PlayNotificationSound();
-            }
-
-            toast.Show();
-            DebugLogger.Log($"[ToastManager] Toast показан: {notification.Subject}");
-        }
-
-        /// <summary>
-        /// Обработчик закрытия Toast
-        /// </summary>
         private void OnToastClosed(ToastForm toast)
         {
-            lock (_lock)
-            {
-                _activeToasts.Remove(toast);
+            if (!_activeToasts.Remove(toast))
+                return;
 
-                // Репозиционируем оставшиеся
-                RepositionToasts();
-
-                // Показываем следующее из очереди
-                if (_queue.Count > 0 && _activeToasts.Count < _maxToasts)
-                {
-                    var next = _queue.Dequeue();
-                    ShowToast(next);
-                }
-            }
+            _pendingIds.Remove(toast.Notification.ObjectId);
+            var screen = GetTargetScreen(_targetMonitor);
+            RepositionToasts(screen);
+            ShowQueued(screen);
         }
 
-        /// <summary>
-        /// Получить целевой монитор для отображения Toast
-        /// </summary>
-        private Screen GetTargetScreen()
+        private static Screen GetTargetScreen(MonitorSelection monitor)
         {
-            var screens = Screen.AllScreens;
+            if (monitor == MonitorSelection.WithCursor)
+                return Screen.FromPoint(Cursor.Position);
 
-            switch (_targetMonitor)
+            if (monitor >= MonitorSelection.Monitor1 && monitor <= MonitorSelection.Monitor4)
             {
-                case MonitorSelection.Primary:
-                    return Screen.PrimaryScreen;
-
-                case MonitorSelection.WithCursor:
-                    // Монитор, где находится курсор мыши
-                    return Screen.FromPoint(Cursor.Position);
-
-                case MonitorSelection.Monitor1:
-                    return screens.Length > 0 ? screens[0] : Screen.PrimaryScreen;
-
-                case MonitorSelection.Monitor2:
-                    return screens.Length > 1 ? screens[1] : Screen.PrimaryScreen;
-
-                case MonitorSelection.Monitor3:
-                    return screens.Length > 2 ? screens[2] : Screen.PrimaryScreen;
-
-                case MonitorSelection.Monitor4:
-                    return screens.Length > 3 ? screens[3] : Screen.PrimaryScreen;
-
-                default:
-                    return Screen.PrimaryScreen;
+                int index = (int)monitor - (int)MonitorSelection.Monitor1;
+                var screens = Screen.AllScreens;
+                if (index < screens.Length)
+                    return screens[index];
             }
+
+            return Screen.PrimaryScreen;
         }
 
-        /// <summary>
-        /// Позиционировать Toast
-        /// </summary>
-        private void PositionToast(ToastForm toast)
+        private void RepositionToasts(Screen screen)
         {
-            try
-            {
-                var screen = GetTargetScreen();
-                var workArea = screen.WorkingArea;
-                int index;
-
-                lock (_lock)
-                {
-                    index = _activeToasts.IndexOf(toast);
-                }
-
-                var pos = CalculatePosition(workArea, toast.Width, index);
-                toast.Left = pos.X;
-                toast.Top = pos.Y;
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[ToastManager] Ошибка позиционирования", ex);
-            }
+            for (int i = 0; i < _activeToasts.Count; i++)
+                PositionToast(_activeToasts[i], screen, _position, i);
         }
 
-        /// <summary>
-        /// Репозиционировать все активные Toast
-        /// </summary>
-        private void RepositionToasts()
+        private int GetWindowLimit(Screen screen)
         {
-            try
-            {
-                var screen = GetTargetScreen();
-                var workArea = screen.WorkingArea;
-
-                for (int i = 0; i < _activeToasts.Count; i++)
-                {
-                    var toast = _activeToasts[i];
-                    var pos = CalculatePosition(workArea, toast.Width, i);
-                    toast.Left = pos.X;
-                    toast.Top = pos.Y;
-                }
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.LogError("[ToastManager] Ошибка репозиционирования", ex);
-            }
+            return Math.Min(_maxToasts, GetScreenSlots(screen));
         }
 
-        /// <summary>
-        /// Вычислить позицию Toast на экране
-        /// </summary>
-        private Point CalculatePosition(Rectangle workArea, int toastWidth, int index)
+        private static int GetScreenSlots(Screen screen)
         {
-            int x, y;
-
-            switch (_position)
-            {
-                case ToastPosition.TopLeft:
-                    x = workArea.Left + MARGIN;
-                    y = workArea.Top + MARGIN + (index * TOAST_HEIGHT);
-                    break;
-
-                case ToastPosition.TopRight:
-                    x = workArea.Right - toastWidth - MARGIN;
-                    y = workArea.Top + MARGIN + (index * TOAST_HEIGHT);
-                    break;
-
-                case ToastPosition.BottomLeft:
-                    x = workArea.Left + MARGIN;
-                    y = workArea.Bottom - TOAST_HEIGHT - (index * TOAST_HEIGHT) - MARGIN;
-                    break;
-
-                case ToastPosition.BottomRight:
-                default:
-                    x = workArea.Right - toastWidth - MARGIN;
-                    y = workArea.Bottom - TOAST_HEIGHT - (index * TOAST_HEIGHT) - MARGIN;
-                    break;
-            }
-
-            return new Point(x, y);
+            return Math.Max(1, (screen.WorkingArea.Height - 2 * Margin) / ToastSpacing);
         }
 
-        /// <summary>
-        /// Воспроизвести звук уведомления
-        /// </summary>
-        private void PlayNotificationSound()
+        private static void PositionToast(ToastForm toast, Screen screen, ToastPosition position, int index)
+        {
+            var area = screen.WorkingArea;
+            bool left = position == ToastPosition.TopLeft || position == ToastPosition.BottomLeft;
+            bool top = position == ToastPosition.TopLeft || position == ToastPosition.TopRight;
+            toast.Location = new Point(
+                left ? area.Left + Margin : area.Right - toast.Width - Margin,
+                top ? area.Top + Margin + index * ToastSpacing
+                    : area.Bottom - Margin - (index + 1) * ToastSpacing);
+        }
+
+        private static void PlayNotificationSound()
         {
             try
             {
@@ -375,35 +202,25 @@ namespace IPS_Notif.UI.Toast
             }
         }
 
-        /// <summary>
-        /// Закрыть все Toast
-        /// </summary>
-        public void CloseAll()
+        private void CloseNotifications()
         {
-            lock (_lock)
+            _queue.Clear();
+            _pendingIds.Clear();
+            foreach (var toast in _activeToasts)
             {
-                foreach (var toast in _activeToasts.ToList())
-                {
-                    try
-                    {
-                        toast.CloseWithAnimation();
-                    }
-                    catch { }
-                }
-                _activeToasts.Clear();
-                _queue.Clear();
+                toast.ToastClosed -= OnToastClosed;
+                toast.Close();
             }
 
-            // Освобождаем invoke control
-            if (_invokeControl != null && !_invokeControl.IsDisposed)
-            {
-                try
-                {
-                    _invokeControl.Dispose();
-                }
-                catch { }
-                _invokeControl = null;
-            }
+            _activeToasts.Clear();
+        }
+
+        public void CloseAll()
+        {
+            _enabled = false;
+            CloseNotifications();
+            _preview?.Close();
+            _preview = null;
         }
     }
 }

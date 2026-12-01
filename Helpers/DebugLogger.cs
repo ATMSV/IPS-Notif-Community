@@ -3,72 +3,46 @@ using System.IO;
 
 namespace IPS_Notif.Helpers
 {
-    /// <summary>
-    /// Логгер для отладки модуля
-    /// </summary>
-    public static class DebugLogger
+    internal static class DebugLogger
     {
-        /// <summary>
-        /// Включить/выключить логирование
-        /// </summary>
-        public static bool IsEnabled { get; set; } = false;
+        public static volatile bool IsEnabled = false;
 
-        private static readonly object _lock = new object();
+        private static readonly object WriteLock = new object();
+        private const long MaxFileBytes = 1024 * 1024;
 
-        private static string LogPath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-            "IPS-Notif-Debug.log");
-
-        /// <summary>
-        /// Записать сообщение в лог
-        /// </summary>
         public static void Log(string message)
         {
-            if (!IsEnabled) return;
+            if (!IsEnabled)
+                return;
 
             try
             {
-                lock (_lock)
+                lock (WriteLock)
                 {
-                    string line = $"[{DateTime.Now:HH:mm:ss.fff}] {message}";
-                    File.AppendAllText(LogPath, line + Environment.NewLine);
+                    var path = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "IPS-Notif-Debug.log");
+                    if (File.Exists(path) && new FileInfo(path).Length >= MaxFileBytes)
+                    {
+                        var previous = Path.ChangeExtension(path, ".previous.log");
+                        File.Delete(previous);
+                        File.Move(path, previous);
+                    }
+
+                    string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}";
+                    File.AppendAllText(path, line + Environment.NewLine);
                     System.Diagnostics.Debug.WriteLine(line);
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Игнорируем ошибки логирования
+                System.Diagnostics.Debug.WriteLine($"IPS-Notif: ошибка записи журнала: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// Записать ошибку в лог
-        /// </summary>
         public static void LogError(string message, Exception ex)
         {
-            Log($"ERROR: {message}");
-            Log($"  Exception: {ex.Message}");
-            Log($"  StackTrace: {ex.StackTrace}");
-            if (ex.InnerException != null)
-            {
-                Log($"  InnerException: {ex.InnerException.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Очистить лог-файл
-        /// </summary>
-        public static void Clear()
-        {
-            try
-            {
-                if (File.Exists(LogPath))
-                    File.Delete(LogPath);
-            }
-            catch
-            {
-                // Игнорируем
-            }
+            if (IsEnabled)
+                Log($"ERROR: {message}{Environment.NewLine}{ex}");
         }
     }
 }

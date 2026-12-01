@@ -203,7 +203,6 @@ namespace IPS_Notif.UI.Toast
                 {
                     _opacity = 0;
                     _fadeTimer.Stop();
-                    ToastClosed?.Invoke(this);
                     Close();
                     return;
                 }
@@ -279,7 +278,7 @@ namespace IPS_Notif.UI.Toast
         {
             if (e.Button == MouseButtons.Left)
             {
-                DebugLogger.Log($"[ToastForm] Клик по уведомлению: {Notification.Subject}");
+                DebugLogger.Log("[ToastForm] Клик по уведомлению");
                 NotificationClicked?.Invoke(Notification);
                 CloseWithAnimation();
             }
@@ -311,6 +310,12 @@ namespace IPS_Notif.UI.Toast
             _fadeTimer?.Stop();
             _fadeTimer?.Dispose();
             base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            ToastClosed?.Invoke(this);
         }
 
         /// <summary>
