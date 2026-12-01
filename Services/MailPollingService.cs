@@ -139,15 +139,20 @@ namespace IPS_Notif.Services
 
     internal readonly struct InboxEntry
     {
-        public InboxEntry(long objectId, string caption, bool isUnread)
+        public InboxEntry(long objectId, string caption, bool isUnread, InboxKind kind = InboxKind.Unknown,
+            long objectVersionId = 0)
         {
             ObjectId = objectId;
+            ObjectVersionId = objectVersionId > 0 ? objectVersionId : objectId;
             Caption = caption;
             IsUnread = isUnread;
+            Kind = kind;
         }
 
         public long ObjectId { get; }
+        public long ObjectVersionId { get; }
         public string Caption { get; }
         public bool IsUnread { get; }
+        public InboxKind Kind { get; }
     }
 }

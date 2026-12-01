@@ -18,10 +18,12 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="PollingChecks.cs" />
+    <Compile Include="InboxNodeChecks.cs" />
     <Compile Include="ToastQueueChecks.cs" />
     <Compile Include="..\Entities\NotificationItem.cs" Link="NotificationItem.cs" />
     <Compile Include="..\Helpers\DebugLogger.cs" Link="DebugLogger.cs" />
     <Compile Include="..\Services\MailPollingService.cs" Link="MailPollingService.cs" />
+    <Compile Include="..\Services\InboxNodeReader.cs" Link="InboxNodeReader.cs" />
     <Compile Include="..\Services\SettingsService.cs" Link="SettingsService.cs" />
     <Compile Include="..\UI\Toast\ToastManager.cs" Link="ToastManager.cs" />
   </ItemGroup>

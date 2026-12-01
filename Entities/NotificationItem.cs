@@ -14,6 +14,7 @@ namespace IPS_Notif.Entities
         /// ID объекта в IPS PLM
         /// </summary>
         public long ObjectId { get; set; }
+        internal InboxKind Kind { get; set; }
 
         private string _subject;
         /// <summary>
@@ -185,5 +186,14 @@ namespace IPS_Notif.Entities
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         }
+    }
+
+    internal enum InboxKind
+    {
+        Unknown,
+        Mail,
+        Task,
+        Start,
+        Approval
     }
 }

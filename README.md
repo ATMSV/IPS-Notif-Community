@@ -1,4 +1,4 @@
-# IPS-Notif
+# IPS-Notif Community
 
 Модуль неблокирующих Toast-уведомлений для IPS PLM.
 
@@ -146,7 +146,7 @@ IPS-Notif/
 
 ## Лицензия
 
-MIT License
+Исходный код IPS-Notif Community распространяется по [лицензии MIT](LICENSE).
 
 ## Контакты
 

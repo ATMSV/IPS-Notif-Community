@@ -80,7 +80,7 @@ namespace IPS_Notif.Constants
         public const string ATTR_ATTACHMENTS = "cad002d7-306c-11d8-b4e9-00304f19f545";
 
         /// <summary>
-        /// Процесс (название/описание задачи)
+        /// Процесс (ссылка на объект процесса)
         /// </summary>
         public const string ATTR_PROCESS = "cad002ce-306c-11d8-b4e9-00304f19f545";
     }

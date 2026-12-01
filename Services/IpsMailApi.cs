@@ -17,6 +17,7 @@ namespace IPS_Notif.Services
         private const int PageSize = 100;
         private readonly IServiceProvider _services;
         private bool _inboxCompatibilityLogged;
+        private int _lastLoggedSkippedRows;
 
         public IpsMailApi(IServiceProvider services)
         {
@@ -36,7 +37,9 @@ namespace IPS_Notif.Services
                     throw new MissingMethodException(inboxType.FullName, "GetQuery(ContentType)");
 
                 var entries = new Dictionary<long, InboxEntry>();
-                PropertyInfo recipientStatus = null;
+                var reader = new InboxNodeReader();
+                int skippedRows = 0;
+                string firstSkippedType = null;
                 object bookmark = null;
                 do
                 {
@@ -47,30 +50,41 @@ namespace IPS_Notif.Services
                         throw new InvalidOperationException("IPS не предоставил запрос для папки «Входящие».");
 
                     int previousCount = entries.Count;
+                    int recognizedRows = 0;
                     query.Execute(bookmark, PageSize);
                     for (int i = 0; i < query.RecordCount; i++)
                     {
-                        if (!(query.GetRecordNodeID(i) is IObjectNodeID node) || node.ObjectID <= 0)
-                            throw new InvalidOperationException("IPS вернул запись входящих без идентификатора объекта.");
+                        var node = query.GetRecordNodeID(i);
+                        if (!reader.TryRead(node, out var entry))
+                        {
+                            skippedRows++;
+                            if (firstSkippedType == null)
+                                firstSkippedType = node?.GetType().FullName ?? "(null)";
+                            continue;
+                        }
 
-                        if (recipientStatus?.DeclaringType.IsInstanceOfType(node) != true)
-                            recipientStatus = node.GetType().GetProperty("RecipStatus");
-
-                        var status = recipientStatus?.GetValue(node) as Enum;
-                        if (status == null || !Enum.IsDefined(status.GetType(), status))
-                            throw new InvalidOperationException("IPS вернул неизвестный статус получателя.");
-
-                        entries[node.ObjectID] = new InboxEntry(
-                            node.ObjectID, node.Caption, status.ToString() == "Unread");
+                        recognizedRows++;
+                        entries[entry.ObjectId] = entry;
                     }
 
                     var next = query.Bookmark;
-                    if (next != null && (Equals(bookmark, next) || entries.Count == previousCount))
+                    if (next != null && (Equals(bookmark, next) ||
+                        (recognizedRows > 0 && entries.Count == previousCount)))
                         throw new InvalidOperationException("IPS повторил закладку запроса входящих.");
 
                     bookmark = next;
                 }
                 while (bookmark != null);
+
+                if (entries.Count == 0 && skippedRows > 0)
+                    throw new InvalidOperationException($"Не удалось распознать записи входящих ({skippedRows}). Тип первого узла: {firstSkippedType}.");
+
+                if (DebugLogger.IsEnabled && skippedRows != _lastLoggedSkippedRows)
+                {
+                    if (skippedRows > 0)
+                        DebugLogger.Log($"[IpsMailApi] Пропущено записей входящих: {skippedRows}. Тип первого узла: {firstSkippedType}.");
+                    _lastLoggedSkippedRows = skippedRows;
+                }
 
                 if (DebugLogger.IsEnabled && !_inboxCompatibilityLogged)
                 {
@@ -89,12 +103,14 @@ namespace IPS_Notif.Services
             var notifications = new List<NotificationItem>(entries.Count);
             using (var keeper = new SessionKeeper())
             {
+                var session = keeper.Session;
                 foreach (var entry in entries)
                 {
                     token.ThrowIfCancellationRequested();
                     var notification = new NotificationItem
                     {
                         ObjectId = entry.ObjectId,
+                        Kind = entry.Kind,
                         Subject = string.IsNullOrEmpty(entry.Caption) ? "Новое сообщение" : entry.Caption,
                         CreatedDate = DateTime.Now,
                         SenderName = "IPS PLM"
@@ -102,9 +118,9 @@ namespace IPS_Notif.Services
 
                     try
                     {
-                        var obj = keeper.Session.GetObject(entry.ObjectId);
+                        var obj = session.GetObject(entry.ObjectVersionId, throwNotFoundException: false);
                         if (obj != null)
-                            FillDetails(notification, obj);
+                            FillDetails(notification, obj, session);
                     }
                     catch (Exception ex)
                     {
@@ -119,22 +135,29 @@ namespace IPS_Notif.Services
             return notifications;
         }
 
-        private static void FillDetails(NotificationItem notification, IDBObject obj)
+
+        private static void FillDetails(NotificationItem notification, IDBObject obj, IUserSession session)
         {
+            var created = obj.CreateDate;
+            if (created != DateTime.MinValue)
+                notification.CreatedDate = created;
+
             var subject = obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_SUBJECT))?.AsString;
-            if (string.IsNullOrEmpty(subject))
+            if (string.IsNullOrWhiteSpace(subject))
                 subject = obj.NameInMessages;
-            if (!string.IsNullOrEmpty(subject))
+            if (!string.IsNullOrWhiteSpace(subject))
                 notification.Subject = subject;
 
-            var process = obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_PROCESS))?.AsString;
-            notification.Body = string.IsNullOrEmpty(process)
-                ? obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_BODY))?.AsString
-                : process;
+            var body = obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_BODY))?.Value?.ToString();
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                notification.Body = body;
+                return;
+            }
 
-            var created = obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_DATE))?.AsDateTime;
-            if (created.HasValue && created.Value != DateTime.MinValue)
-                notification.CreatedDate = created.Value;
+            var processId = obj.GetAttributeByGuid(new Guid(MailGuids.ATTR_PROCESS))?.AsInteger ?? 0;
+            if (processId > 0)
+                notification.Body = session.GetObject(processId, throwNotFoundException: false)?.NameInMessages;
         }
 
         public void GoToMail()

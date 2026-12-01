@@ -82,6 +82,7 @@
     <Compile Include="Entities\NotificationItem.cs" />
     <Compile Include="Services\MailPollingService.cs" />
     <Compile Include="Services\IpsMailApi.cs" />
+    <Compile Include="Services\InboxNodeReader.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Helpers\DebugLogger.cs" />
     <Compile Include="UI\Toast\ToastForm.cs" />

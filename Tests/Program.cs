@@ -10,6 +10,7 @@ internal static class Program
         try
         {
             PollingChecks.Run();
+            InboxNodeChecks.Run();
             ToastQueueChecks.Run();
             CheckSettings();
             return 0;
