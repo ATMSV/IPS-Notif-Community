@@ -93,6 +93,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="CLAUDE.md" />
+    <EmbeddedResource Include="LICENSE">
+      <LogicalName>LICENSE</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

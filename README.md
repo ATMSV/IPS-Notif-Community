@@ -32,12 +32,9 @@ IPS-Notif показывает неблокирующие уведомления
 
 ## Установка
 
-1. Скомпилировать проект в конфигурации Release:
-   ```
-   msbuild IPS-Notif.csproj /p:Configuration=Release
-   ```
+1. Скачайте [готовую IPS-Notif.dll](https://github.com/ATMSV/IPS-Notif-Community/releases/latest/download/IPS-Notif.dll) из последнего выпуска Community.
 
-2. Скопировать `bin\Release\IPS-Notif.dll` в папку `Client` клиента IPS PLM
+2. Скопируйте `IPS-Notif.dll` в папку `Client` клиента IPS PLM.
 
 3. Добавить модуль расширения как объект в IPS
 
