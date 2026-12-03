@@ -134,6 +134,7 @@ namespace IPS_Notif.Services
         {
             Stop();
             _timer.Tick -= CheckInbox;
+            _mailApi.Dispose();
         }
     }
 

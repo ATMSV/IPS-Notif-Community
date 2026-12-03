@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Windows.Threading;
 using Intermech.Interfaces;
-using Intermech.Interfaces.Client;
+using Intermech.Navigator.Controls;
 using Intermech.Navigator.Interfaces;
 using IPS_Notif.Constants;
 using IPS_Notif.Entities;
@@ -12,13 +13,17 @@ using IPS_Notif.Helpers;
 
 namespace IPS_Notif.Services
 {
-    internal sealed class IpsMailApi
+    internal sealed class IpsMailApi : IDisposable
     {
         private const string WorkflowAssemblyName = "Intermech.Workflow.Client";
         private const int PageSize = 100;
         private readonly IServiceProvider _services;
         private bool _inboxCompatibilityLogged;
         private int _lastLoggedSkippedRows;
+        private DispatcherTimer _inboxRefreshTimer;
+        private PropertyInfo _mailTreeProperty;
+        private int _inboxRefreshAttempts;
+        private bool _disposed;
 
         public IpsMailApi(IServiceProvider services)
         {
@@ -163,6 +168,10 @@ namespace IPS_Notif.Services
 
         public void GoToMail()
         {
+            if (_disposed)
+                return;
+
+            StopInboxRefresh();
             try
             {
                 var serviceType = GetWorkflowType("ICheckMailService");
@@ -188,24 +197,87 @@ namespace IPS_Notif.Services
                 return;
             }
 
+            if (_disposed)
+                return;
+
+            var design = AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(candidate => candidate.GetName().Name == "Intermech.Workflow.Design");
+            _mailTreeProperty = design?.GetType("Intermech.Workflow.Design.Holder")
+                ?.GetProperty("LastMailTree", BindingFlags.Public | BindingFlags.Static);
+            if (_mailTreeProperty == null)
+            {
+                DebugLogger.Log("[IpsMailApi] Не удалось определить навигатор почты IPS");
+                return;
+            }
+
+            // При смене папки IPS обновляет набор вкладок с задержкой.
+            _inboxRefreshAttempts = 30;
+            _inboxRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(100)
+            };
+            _inboxRefreshTimer.Tick += RefreshInboxWhenReady;
+            _inboxRefreshTimer.Start();
+            RefreshInboxWhenReady(_inboxRefreshTimer, EventArgs.Empty);
+        }
+
+        private void RefreshInboxWhenReady(object sender, EventArgs e)
+        {
             try
             {
-                var notifications = _services.GetService(typeof(INotificationService)) as INotificationService
-                    ?? ApplicationServices.Container?.GetService(typeof(INotificationService)) as INotificationService;
-                if (notifications == null)
+                var view = FindInboxView();
+                if (view == null && --_inboxRefreshAttempts > 0)
+                    return;
+
+                StopInboxRefresh();
+                if (view == null)
                 {
-                    DebugLogger.Log("[IpsMailApi] Служба обновления почты IPS недоступна");
+                    DebugLogger.Log("[IpsMailApi] Вкладка входящих IPS не найдена для обновления");
                     return;
                 }
 
-                // Почтовые представления IPS перечитывают список по событию MailRefresh.
-                notifications.FireEvent(this, new NotificationEventArgs("MailRefresh"));
+                // Тот же метод вызывает команда «Обновить» в списке навигатора.
+                view.RefreshItems();
             }
             catch (Exception ex)
             {
-                DebugLogger.LogError("[IpsMailApi] Не удалось обновить почту IPS", ex);
+                StopInboxRefresh();
+                DebugLogger.LogError("[IpsMailApi] Не удалось обновить вкладку входящих IPS", ex);
             }
         }
+
+        private ChildrenView FindInboxView()
+        {
+            var tree = _mailTreeProperty.GetValue(null) as NavigatorTreeView;
+            int category = Intermech.Navigator.Consts.CategoryMailInbox;
+            if (tree is null || category == -1 ||
+                tree.FocusedNode?.NodeID?.CategoryID != category)
+                return null;
+
+            var views = tree.Services?.GetService(typeof(PageViewsManager)) as IViewsManager;
+            var mailViewType = GetWorkflowType("MailItemsView");
+            return views?.ViewPages
+                .Select(page => page?.Control as ChildrenView ?? page?.View as ChildrenView)
+                .FirstOrDefault(view => view != null && !view.IsDisposed
+                    && mailViewType.IsInstanceOfType(view) && view.NodeID?.CategoryID == category);
+        }
+
+        private void StopInboxRefresh()
+        {
+            if (_inboxRefreshTimer == null)
+                return;
+
+            _inboxRefreshTimer.Stop();
+            _inboxRefreshTimer.Tick -= RefreshInboxWhenReady;
+            _inboxRefreshTimer = null;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            StopInboxRefresh();
+        }
+
 
         private static Type GetWorkflowType(string name)
         {

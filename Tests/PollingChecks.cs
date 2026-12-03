@@ -27,6 +27,7 @@ namespace IPS_Notif.Services
             return entries.Select(e => new NotificationItem { ObjectId = e.ObjectId }).ToList();
         }
         public void GoToMail() { }
+        public void Dispose() { }
     }
 
 }
