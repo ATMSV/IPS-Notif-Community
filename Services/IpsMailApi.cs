@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Intermech.Interfaces;
+using Intermech.Interfaces.Client;
 using Intermech.Navigator.Interfaces;
 using IPS_Notif.Constants;
 using IPS_Notif.Entities;
@@ -184,6 +185,25 @@ namespace IPS_Notif.Services
             catch (Exception ex)
             {
                 DebugLogger.LogError("[IpsMailApi] Не удалось открыть почту IPS", ex);
+                return;
+            }
+
+            try
+            {
+                var notifications = _services.GetService(typeof(INotificationService)) as INotificationService
+                    ?? ApplicationServices.Container?.GetService(typeof(INotificationService)) as INotificationService;
+                if (notifications == null)
+                {
+                    DebugLogger.Log("[IpsMailApi] Служба обновления почты IPS недоступна");
+                    return;
+                }
+
+                // Почтовые представления IPS перечитывают список по событию MailRefresh.
+                notifications.FireEvent(this, new NotificationEventArgs("MailRefresh"));
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.LogError("[IpsMailApi] Не удалось обновить почту IPS", ex);
             }
         }
 
